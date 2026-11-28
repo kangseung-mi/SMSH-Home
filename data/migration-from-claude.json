@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "app": "우리집",
+  "exported_at": "2026-11-28T17:20:00+09:00",
+  "note": "claude.ai '입주 가구 예산표'에서 옮겨 온 데이터",
+  "budget": {
+    "total": 29000000
+  },
+  "categories": [
+    {
+      "name": "가구",
+      "sort_order": 1,
+      "budget_amount": null,
+      "discount_amount": 0,
+      "discount_label": ""
+    },
+    {
+      "name": "가전",
+      "sort_order": 2,
+      "budget_amount": null,
+      "discount_amount": 850000,
+      "discount_label": "특별할인"
+    },
+    {
+      "name": "생활용품",
+      "sort_order": 3,
+      "budget_amount": null,
+      "discount_amount": 0,
+      "discount_label": ""
+    },
+    {
+      "name": "시공",
+      "sort_order": 4,
+      "budget_amount": null,
+      "discount_amount": 0,
+      "discount_label": ""
+    }
+  ],
+  "items": [
+    {
+      "category": "가전",
+      "room": "주방",
+      "name": "삼성 키친핏 Max 냉장고",
+      "unit_price": 2560700,
+      "quantity": 1,
+      "status": "purchased",
+      "memo": "[640L, 2등급]",
+      "link": "",
+      "created_at": "2026-10-21T07:41:58.803000+00:00"
+    },
+    {
+      "category": "가전",
+      "room": "주방",
+      "name": "삼성 BESPOKE AI콤보 (25/18kg)",
+      "unit_price": 3057600,
+      "quantity": 1,
+      "status": "purchased",
+      "memo": "",
+      "link": "",
+      "created_at": "2026-10-21T07:42:49.196000+00:00"
+    },
+    {
+      "category": "가전",
+      "room": "거실",
+      "name": "쿠쿠 인스퓨어 공기청정기",
+      "unit_price": 587000,
+      "quantity": 1,
+      "status": "purchased",
+      "memo": "",
+      "link": "",
+      "created_at": "2026-10-21T07:43:11.447000+00:00"
+    },
+    {
+      "category": "가전",
+      "room": "주방",
+      "name": "쿠쿠 인스퓨어 MINI 정수기",
+      "unit_price": 1090000,
+      "quantity": 1,
+      "status": "purchased",
+      "memo": "",
+      "link": "",
+      "created_at": "2026-10-21T07:43:33.505000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "현관·기타",
+      "name": "LB852H 허리 편한 등받이 책상 사무실 팔걸이 요추 높이조절 컴퓨터 학생 메쉬 의자",
+      "unit_price": 79900,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "블랙프레임-블랙",
+      "link": "https://store.ohou.se/goods/314636",
+      "created_at": "2026-10-21T07:54:34.808000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "현관·기타",
+      "name": "베이직 SML 사무용 컴퓨터 공부 학생 책상 의자",
+      "unit_price": 387030,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "기본 (색상: 블랙 / 화이트 / 그레이, 사이즈: S / M / L 중 선택 - 옵션별 가격 차이 정보 없음) (쿠폰 적용 시 387030원. 정가 490000원에서 18% 할인된 판매가 399000원. 제주도/도서산간 )",
+      "link": "https://store.ohou.se/goods/2939048",
+      "created_at": "2026-10-21T07:55:02.793000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "거실",
+      "name": "세르주 미드센추리 패브릭 디자인 인테리어 철제 카페의자",
+      "unit_price": 208620,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "기본 (옵션 상세 미표기, 리뷰상 구성: 세르주 C 1EA / 세르주 C 1+1, 컬러: 블랙·화이트·딥브라운 등) (페이지에 옵션별 가격이 표시되지 않아 특가 44,900원을 기본 판매가로 기재. 쿠폰가에서 10% 추가 할인)",
+      "link": "https://store.ohou.se/goods/3144063",
+      "created_at": "2026-10-21T07:55:46.502000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "침실",
+      "name": "먼데이하우스 룬 호텔 LED 무헤드 수납침대 프레임",
+      "unit_price": 607000,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "",
+      "link": "https://store.ohou.se/goods/4203062",
+      "created_at": "2026-10-21T07:56:28.571000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "거실",
+      "name": "[오늘의집 단독] FOLD 폴드 다이닝 테이블 식탁 1600/1800",
+      "unit_price": 311600,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "기본 (옵션별 가격 정보 없음, 블랙 / 1600·1800 사이즈 확인됨) (특가 328,000원 적용 (정가 358,000원, 8% 할인). 쿠폰 적용 시 311,600원. 옵션별 가)",
+      "link": "https://store.ohou.se/goods/3106617",
+      "created_at": "2026-10-21T07:57:59.533000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "현관·기타",
+      "name": "국내제작! 어썸 화이트 블랙 화이트 오피스 컴퓨터 책상 600/800/1200/1500",
+      "unit_price": 155800,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "기본 (사이즈·색상별 개별 가격 정보 없음) (쿠폰 할인가 기준. 선택 가능한 사이즈: 600x600, 800x600, 1200x600, 1200x750,)",
+      "link": "https://store.ohou.se/goods/500828",
+      "created_at": "2026-10-21T07:59:30.371000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "거실",
+      "name": "[오늘의집 단독] 한샘몰pick 눕 데일리 구스 아쿠아텍스 패브릭 모듈 3인 4인 소파",
+      "unit_price": 659900,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "4인-딥포레스트/미디엄(I)",
+      "link": "https://store.ohou.se/goods/1502238",
+      "created_at": "2026-10-21T08:00:18.440000+00:00"
+    },
+    {
+      "category": "시공",
+      "room": "집 전체",
+      "name": "도배",
+      "unit_price": 2700000,
+      "quantity": 1,
+      "status": "decided",
+      "memo": "",
+      "link": "",
+      "created_at": "2026-10-21T08:13:14.774000+00:00"
+    },
+    {
+      "category": "시공",
+      "room": "집 전체",
+      "name": "문 설치",
+      "unit_price": 450000,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "",
+      "link": "",
+      "created_at": "2026-10-21T08:13:33.026000+00:00"
+    },
+    {
+      "category": "시공",
+      "room": "현관·기타",
+      "name": "중문 설치",
+      "unit_price": 900000,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "",
+      "link": "",
+      "created_at": "2026-10-21T08:14:06.786000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "침실",
+      "name": "디럭스 하드 매트리스 (K)",
+      "unit_price": 2050000,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "",
+      "link": "",
+      "created_at": "2026-10-21T08:47:00.797000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "침실",
+      "name": "보루네오 레스 무몰딩 붙박이장 안방 푸쉬도어 240cm E0등급",
+      "unit_price": 831222,
+      "quantity": 1,
+      "status": "purchased",
+      "memo": "",
+      "link": "https://smartstore.naver.com/furnitureworks/products/12132028661",
+      "created_at": "2026-11-16T02:19:14.162000+00:00"
+    },
+    {
+      "category": "가구",
+      "room": "침실",
+      "name": "모노 블랙 LED 서울 수납 화장대 1000",
+      "unit_price": 179000,
+      "quantity": 1,
+      "status": "considering",
+      "memo": "",
+      "link": "",
+      "created_at": "2026-11-26T08:40:17.155000+00:00"
+    }
+  ]
+}

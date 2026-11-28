@@ -1,0 +1,95 @@
+// 가짜 Supabase로 띄운 앱(npm run dev:mock)을 실제 브라우저로 눌러 보며 확인해요.
+import { chromium } from 'playwright';
+const URL = process.env.APP_URL || 'http://localhost:5199';
+const out = process.argv[2] || '.';
+const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' }).catch(() => chromium.launch());
+const errors = [];
+let bad = 0;
+const check = (name, cond) => { console.log(cond ? '  ✓' : '  ✗', name); if (!cond) bad++; };
+
+async function run(label, viewport) {
+  const ctx = await browser.newContext({ viewport, locale: 'ko-KR' });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(`${label}: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' && !/pretendard|Failed to load resource/i.test(m.text())) errors.push(`${label}: ${m.text()}`); });
+  console.log(`\n[${label} ${viewport.width}px]`);
+
+  await page.goto(URL); await page.waitForSelector('.dash');
+  check('홈 대시보드가 떠요', await page.isVisible('text=신혼집 예산'));
+  check('홈 예산 합계 15,965,372원', (await page.textContent('.card.wide')).includes('15,965,372'));
+  check('준비 중 카드에 숫자를 지어내지 않아요', !(await page.textContent('.card.soon')).match(/\d{1,3},\d{3}/));
+  const noScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  check('가로 스크롤 없음', noScroll);
+  await page.screenshot({ path: `${out}/${label}-home.png`, fullPage: true });
+
+  // 금액 숨기기
+  await page.locator('button[aria-label="금액 숨기기"]:visible').first().click();
+  check('금액 숨기기를 누르면 금액이 가려져요', !(await page.textContent('.card.wide')).includes('15,965,372'));
+  await page.screenshot({ path: `${out}/${label}-home-hidden.png` });
+  await page.locator('button[aria-label="금액 보이기"]:visible').first().click();
+
+  // 예산 관리
+  await page.locator(label === 'pc' ? '.sidebar >> text=예산 관리' : '.bottombar >> text=예산').click();
+  await page.waitForSelector('.cat-block');
+  check('예산 하위 메뉴: 전체·가구·가전·생활용품·시공', (await page.textContent('.subnav')).replace(/\s|\d/g, '') === '전체가구가전생활용품시공');
+  check('전체 리스트 최종 합계 15,965,372원', (await page.textContent('.cat-block.all .grand')).includes('15,965,372'));
+  check('가전 할인 −850,000원 표시', (await page.textContent('.cat-block.all .calc')).includes('850,000'));
+  check('가로 스크롤 없음', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  await page.screenshot({ path: `${out}/${label}-budget.png`, fullPage: true });
+
+  // 항목 추가
+  await page.click('text=항목 추가');
+  await page.fill('#item-name', '테스트 러그');
+  await page.selectOption('#item-cat', { label: '생활용품' });
+  await page.selectOption('#item-room', '거실');
+  await page.fill('#item-price', '129000');
+  check('가격 입력에 쉼표가 붙어요', (await page.inputValue('#item-price')) === '129,000');
+  await page.screenshot({ path: `${out}/${label}-sheet.png` });
+  await page.click('.sheet button:has-text("추가")');
+  await page.waitForSelector('text=테스트 러그');
+  await page.waitForTimeout(400);
+  check('추가하면 목록과 합계에 반영돼요', (await page.textContent('.cat-block.all .grand')).includes('16,094,372'));
+
+  // 상태 바꾸기
+  const row = page.locator('.cat-block:not(.all) .item', { hasText: '테스트 러그' });
+  await row.locator('.pill').click();
+  check('상태를 누르면 고민 중 → 결정', (await row.locator('.pill').textContent()) === '결정');
+
+  // 분야 탭
+  await page.click('.subnav >> text=생활용품');
+  await page.waitForSelector('.summary[aria-label="생활용품 요약"]');
+  check('생활용품 탭에는 그 분야만 보여요', (await page.locator('.cat-block').count()) === 1);
+
+  // 삭제
+  await page.locator('.item', { hasText: '테스트 러그' }).locator('button:has-text("삭제")').click();
+  await page.locator('.item', { hasText: '테스트 러그' }).locator('.text-btn.danger').click();
+  await page.waitForTimeout(300);
+  check('삭제 확인 후 지워져요', (await page.locator('text=테스트 러그').count()) === 0);
+
+  // 준비 중 메뉴
+  await page.locator(label === 'pc' ? '.sidebar >> text=캘린더' : '.bottombar >> text=일정').click();
+  check('캘린더는 2차 예정 안내', await page.isVisible('text=아직 준비 중이에요'));
+
+  // 설정
+  if (label === 'pc') await page.click('.sidebar >> text=설정'); else await page.click('.topbar a[aria-label="설정"]');
+  await page.waitForSelector('.settings');
+  await page.click('text=배우자 초대 코드 만들기');
+  check('초대 코드가 보여요', (await page.textContent('.code')) === 'K7MQ2P');
+  check('분야 4개가 관리 목록에 보여요', (await page.locator('.cat-row').count()) === 4);
+  check('가로 스크롤 없음', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  await page.screenshot({ path: `${out}/${label}-settings.png`, fullPage: true });
+  await ctx.close();
+}
+
+await run('pc', { width: 1280, height: 860 });
+await run('mobile', { width: 390, height: 844 });
+
+// 다크 모드 한 장
+const dctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
+const dp = await dctx.newPage(); await dp.goto(URL + '/budget'); await dp.waitForSelector('.cat-block');
+await dp.screenshot({ path: `${out}/mobile-budget-dark.png` });
+
+await browser.close();
+console.log(errors.length ? `\n콘솔 오류:\n${errors.join('\n')}` : '\n콘솔 오류 없음');
+console.log(bad ? `\n${bad}개 실패` : '\n화면 테스트 모두 통과');
+process.exit(bad || errors.length ? 1 : 0);
