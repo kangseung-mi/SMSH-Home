@@ -19,16 +19,25 @@ export default function Settings() {
   const [myName, setMyName] = useState(membership?.display_name || '');
   const [wsName, setWsName] = useState(workspace?.name || '');
   const [total, setTotal] = useState(budget.total ? won(budget.total) : '');
-  const [code, setCode] = useState(null);
+  const [code, setCode] = useState(null);   // { code, expires_at }
+  const [joinCode, setJoinCode] = useState('');
+  const [joinOpen, setJoinOpen] = useState(false);
   const [newCat, setNewCat] = useState('');
   const [restoreData, setRestoreData] = useState(null);
   const [confirmText, setConfirmText] = useState('');
   const fileRef = useRef();
   useEffect(() => { setWsName(workspace?.name || ''); }, [workspace?.name]);
+  // 아직 쓸 수 있는 초대 코드가 있으면 계속 보여 줘요
+  useEffect(() => {
+    if (!wsId || members.length >= 2) return;
+    supabase.from('workspace_invites').select('code, expires_at').eq('workspace_id', wsId).is('used_at', null)
+      .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(1)
+      .then(({ data }) => { if (data?.[0]) setCode(data[0]); });
+  }, [wsId, members.length]);
   useEffect(() => { if (document.activeElement?.id !== 'total-budget') setTotal(budget.total ? won(budget.total) : ''); }, [budget.total]);
 
   async function invite() {
-    try { setCode(await actions.createInvite()); } catch { /* 토스트 */ }
+    try { const c = await actions.createInvite(); setCode({ code: c, expires_at: new Date(Date.now() + 7 * 864e5).toISOString() }); } catch { /* 토스트 */ }
   }
   async function copy(text) {
     try { await navigator.clipboard.writeText(text); notify('복사했어요'); } catch { notify('복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요.', 'err'); }
@@ -104,10 +113,18 @@ export default function Settings() {
         {members.length < 2 && (
           <div className="invite">
             {code ? (<>
-              <p>배우자에게 이 코드를 보내 주세요. <b>7일 동안 한 번</b> 쓸 수 있어요.</p>
-              <div className="code-box"><span className="code">{code}</span><button type="button" className="btn ghost" onClick={() => copy(code)}>복사</button></div>
-              <p className="muted small">배우자는 앱 주소로 들어와 회원가입한 뒤 ‘초대 코드로 참여’에 이 코드를 넣으면 돼요.</p>
+              <p>배우자에게 이 코드를 보내 주세요. <b>{new Date(code.expires_at).getMonth() + 1}월 {new Date(code.expires_at).getDate()}일까지 한 번</b> 쓸 수 있어요.</p>
+              <div className="code-box"><span className="code">{code.code}</span><button type="button" className="btn ghost" onClick={() => copy(code.code)}>복사</button></div>
+              <p className="muted small">배우자는 앱 주소로 들어와 <b>자기 이메일로</b> 회원가입한 뒤, 첫 화면에서 <b>‘초대 코드로 참여’</b>를 눌러 이 코드를 넣으면 돼요. ‘새로 시작하기’를 누르면 다른 집이 되니 주의해 주세요.</p>
             </>) : <button type="button" className="btn primary" onClick={invite}>배우자 초대 코드 만들기</button>}
+            <button type="button" className="link small" onClick={() => setJoinOpen(!joinOpen)}>배우자가 먼저 만든 우리집이 있나요? 초대 코드로 그 집에 참여하기</button>
+            {joinOpen && (
+              <form className="inline-form" onSubmit={(e) => { e.preventDefault(); if (joinCode.trim().length === 6) actions.joinWorkspace(joinCode, '').catch(() => {}); }}>
+                <label className="field">배우자에게 받은 초대 코드<input id="join-code" className="code-input" maxLength={6} value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} placeholder="6자리" /></label>
+                <button className="btn primary" disabled={joinCode.trim().length !== 6}>참여</button>
+              </form>
+            )}
+            {joinOpen && <p className="muted small">지금 우리집에 아무것도 적지 않았을 때만 옮길 수 있어요. 옮기면 지금의 빈 공간은 사라져요.</p>}
           </div>
         )}
       </Section>

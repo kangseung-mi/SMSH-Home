@@ -207,5 +207,19 @@ await throws('다른 집 일정 카테고리는 쓸 수 없어요', () => as(C, 
 await throws('끝나는 시간이 시작보다 빠를 수 없어요', () => as(A, () => q(`insert into calendar_events(workspace_id,title,starts_at,ends_at) values ($1,'x','2026-12-05','2026-12-04')`, [wsA])), /check/);
 ok('캘린더 자동 표시 설정을 바꿀 수 있어요', (await as(B, () => q(`update workspaces set calendar_sync = calendar_sync || '{"loan":false}' where id=$1 returning calendar_sync`, [wsA])))[0].calendar_sync.loan === false);
 
+
+console.log('\n[보완] 빈 공간에서 초대 코드로 옮겨 가기');
+const D = '44444444-4444-4444-4444-444444444444', E = '55555555-5555-5555-5555-555555555555';
+const wsD = await as(D, async () => (await q(`select public.create_workspace('우리집','디') id`))[0].id);
+const wsE = await as(E, async () => (await q(`select public.create_workspace('이집','이') id`))[0].id);
+const codeD = await as(D, async () => (await q(`select public.create_invite($1) c`, [wsD]))[0].c);
+await as(C, () => q(`insert into budget_items(workspace_id,category_id,name) values ($1,$2,'C의 물건')`, [wsC, catC]));
+await throws('데이터가 있는 공간에서는 옮길 수 없어요', () => as(C, () => q(`select public.join_workspace($1,'씨')`, [codeD])), /적어 둔 내용/);
+ok('실패한 뒤에도 C의 공간과 데이터 그대로', (await as(C, () => q('select id from budget_items'))).length === 1);
+const moved = await as(E, async () => (await q(`select public.join_workspace($1,'') id`, [codeD]))[0].id);
+ok('빈 공간에 혼자 있던 사람은 초대 코드로 옮겨 가요', moved === wsD);
+ok('옮긴 뒤 원래 빈 공간은 지워져요', (await q(`select id from workspaces where id=$1`, [wsE])).length === 0);
+ok('이름 칸을 비우면 원래 쓰던 이름을 그대로 써요', (await as(D, () => q(`select display_name n from workspace_members where user_id=$1`, [E])))[0].n === '이');
+ok('옮겨 온 사람에게 그 집 분야가 보여요', (await as(E, () => q('select id from budget_categories'))).length === 4);
 console.log(`\n결과: ${passed}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);

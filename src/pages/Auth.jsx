@@ -110,11 +110,14 @@ export function Onboarding() {
         <button type="button" role="tab" aria-selected={tab === 'join'} onClick={() => setTab('join')}>초대 코드로 참여</button>
       </div>
       <form onSubmit={submit} className="stack">
+        {tab === 'create' && (
+          <p className="note warn">배우자가 이미 우리집을 만들었다면 여기가 아니라 <button type="button" className="link inline" onClick={() => setTab('join')}>초대 코드로 참여</button>를 눌러 주세요. 새로 시작하면 서로 다른 집이 돼요.</p>
+        )}
         {tab === 'create'
           ? <label className="field">공간 이름<input id="ws-name" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} /></label>
           : <label className="field">초대 코드 (6자리)<input id="invite-code" required maxLength={6} autoCapitalize="characters" className="code-input"
               value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="예: K7MQ2P" /></label>}
-        <label className="field">내 이름 (배우자에게 보이는 이름)<input id="my-name" maxLength={20} required value={me} onChange={(e) => setMe(e.target.value)} placeholder="예: 승미" /></label>
+        <label className="field">내 이름 (배우자에게 보이는 이름)<input id="my-name" maxLength={20} required value={me} onChange={(e) => setMe(e.target.value)} placeholder="배우자가 알아볼 수 있는 이름" /></label>
         <button className="btn primary block" disabled={busy}>{busy ? '처리 중…' : tab === 'create' ? '우리집 만들기' : '참여하기'}</button>
       </form>
       <button type="button" className="link muted" onClick={actions.signOut}>다른 계정으로 로그인</button>

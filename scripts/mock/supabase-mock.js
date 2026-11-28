@@ -70,6 +70,8 @@ class Q {
   lte(k, v) { this.badDate ||= bad(v); this.f.push((r) => String(r[k]) <= v); return this; }
   lt(k, v) { this.f.push((r) => String(r[k]) < v); return this; }
   limit(n) { this.lim = n; return this; }
+  is(k, v) { this.f.push((r) => (r[k] ?? null) === v); return this; }
+  gt(k, v) { this.f.push((r) => String(r[k]) > v); return this; }
   range(a, b) { this.rng = [a, b]; return this; }
   order(k, o) { this.o.push([k, o?.ascending !== false]); return this; }
   maybeSingle() { this.one = 'maybe'; return this; }
@@ -119,7 +121,7 @@ export const supabase = {
   },
   from: (t) => new Q(t),
   rpc: async (name, a) => {
-    if (name === 'create_invite') return { data: 'K7MQ2P', error: null };
+    if (name === 'create_invite') { db.workspace_invites = [{ code: 'K7MQ2P', workspace_id: WS, created_at: now(), expires_at: new Date(Date.now() + 7 * 864e5).toISOString(), used_at: null }]; return { data: 'K7MQ2P', error: null }; }
     if (name === 'delete_category') {
       if (db.budget_items.some((i) => i.category_id === a.p_category)) return { error: { message: '이 분야에 항목이 남아 있어요' } };
       db.budget_categories = db.budget_categories.filter((c) => c.id !== a.p_category); fire(); return { data: null, error: null };

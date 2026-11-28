@@ -84,7 +84,7 @@ claude.ai 예산표에 있던 **링크로 옵션 가격 자동 불러오기**는
 4. `supabase/migrations/20261128000001_init_budget.sql` 파일을 메모장으로 열어 **전부 복사** → 붙여넣기 → 오른쪽 아래 **Run**
    - 아래에 `Success. No rows returned` 가 나오면 성공이에요.
    - 여러 번 실행해도 기존 데이터는 지워지지 않아요.
-   - 이어서 `supabase/migrations/20261128000002_phase2.sql` 도 같은 방법으로 **New query → 붙여넣기 → Run** 해요. (2차 기능용. 1차 파일 다음에 실행)
+   - 이어서 `supabase/migrations/20261128000002_phase2.sql`, `20261128000003_join_from_empty.sql` 도 같은 방법으로 **New query → 붙여넣기 → Run** 해요. (파일 이름 순서대로)
 5. 왼쪽 **Authentication** → **URL Configuration**
    - **Site URL**: 3단계에서 받을 Vercel 주소(예: `https://woorijip.vercel.app`)를 넣어요. 지금 모르면 3단계 뒤에 돌아와서 넣어요.
    - **Redirect URLs**: 같은 주소를 **Add URL** 로 추가 (`http://localhost:5173` 도 추가하면 내 컴퓨터에서 테스트할 때 편해요)
@@ -186,6 +186,10 @@ scripts/               테스트 (test-db: PGlite로 SQL·RLS 검사, test-calc,
 3. 앱을 새로고침. 기존 예산 데이터는 그대로예요.
 
 SQL을 실행하기 전에는 앱 위쪽에 노란 안내가 보이고, 예산 관리는 그대로 쓸 수 있어요.
+
+### 초대 보완 (20261128000003_join_from_empty.sql)
+
+배우자가 실수로 ‘새로 시작하기’를 눌러 빈 공간을 만들었어도, 그 공간에 아무것도 적지 않았다면 초대 코드로 옮겨 갈 수 있게 해요. (설정 › 우리집 › ‘초대 코드로 그 집에 참여하기’) 데이터가 있는 공간은 지우지 않고 거절해요.
 
 ### DB 테이블 (1차)
 
