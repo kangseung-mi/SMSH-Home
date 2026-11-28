@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../lib/store.jsx';
 import { summarize } from '../lib/calc.js';
-import { netWorth, monthSummary, ym as toYm } from '../lib/finance.js';
+import { netWorth, monthSummary, monthEnd, ym as toYm } from '../lib/finance.js';
 import { autoEvents } from '../lib/autoEvents.js';
 import { won } from '../lib/format.js';
 import { Money, Bar, Icon, pct } from '../components/ui.jsx';
@@ -22,7 +22,7 @@ export default function Home() {
   const s = useMemo(() => summarize(budget.items, budget.categories, budget.total), [budget]);
   const nw = useMemo(() => netWorth(fin.assets, fin.holdings, fin.liabilities), [fin]);
   const ym = toYm(new Date());
-  const tx = useTransactions(`${ym}-01`, `${ym}-31`);
+  const tx = useTransactions(`${ym}-01`, monthEnd(ym));
   const m = useMemo(() => monthSummary(tx || [], ym), [tx, ym]);
   const t = today();
   const until = addDays(t, 30);

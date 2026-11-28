@@ -183,3 +183,5 @@ export function loanSchedule(l, maxRows = 600) {
 
 export const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const ym = (d) => ymd(d).slice(0, 7);
+// 그달 마지막 날 ('2026-11' → '2026-11-30')
+export const monthEnd = (ymStr) => { const [y, m] = ymStr.split('-').map(Number); return `${ymStr}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };

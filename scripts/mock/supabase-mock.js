@@ -60,12 +60,14 @@ db.calendar_events = [
 const listeners = new Set();
 const fire = () => listeners.forEach((f) => setTimeout(f, 50));
 
+// 실제 DB처럼 없는 날짜(예: 11월 31일)는 거절해요
+const bad = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v); if (!m) return false; const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getDate() !== +m[3] ? v : false; };
 class Q {
   constructor(t) { this.t = t; this.f = []; this.o = []; this.op = 'select'; this.one = null; this.ret = false; }
   select() { if (this.op !== 'select') this.ret = true; return this; }
   eq(k, v) { this.f.push((r) => r[k] === v); return this; }
-  gte(k, v) { this.f.push((r) => String(r[k]) >= v); return this; }
-  lte(k, v) { this.f.push((r) => String(r[k]) <= v); return this; }
+  gte(k, v) { this.badDate ||= bad(v); this.f.push((r) => String(r[k]) >= v); return this; }
+  lte(k, v) { this.badDate ||= bad(v); this.f.push((r) => String(r[k]) <= v); return this; }
   lt(k, v) { this.f.push((r) => String(r[k]) < v); return this; }
   limit(n) { this.lim = n; return this; }
   range(a, b) { this.rng = [a, b]; return this; }
@@ -78,6 +80,7 @@ class Q {
   delete() { this.op = 'delete'; return this; }
   then(res, rej) { return Promise.resolve().then(() => this.exec()).then(res, rej); }
   exec() {
+    if (this.badDate) return { data: null, error: { message: `date/time field value out of range: "${this.badDate}"` } };
     // 2차 SQL 실행 전 상태 흉내: 주소에 ?nophase2 를 붙이면 2차 표가 없는 것처럼 굴어요
     if (typeof location !== 'undefined' && location.search.includes('nophase2') && ['assets','asset_holdings','liabilities','loan_repayments','transaction_categories','event_categories','transactions','calendar_events'].includes(this.t)) {
       return { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public." + this.t + "'" } };

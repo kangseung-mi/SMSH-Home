@@ -2,11 +2,10 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { won } from '../lib/format.js';
-import { TX_TYPES, MAIN_TYPES, monthSummary, expenseByCategory, ym as toYm } from '../lib/finance.js';
+import { TX_TYPES, MAIN_TYPES, monthSummary, expenseByCategory, monthEnd, ym as toYm } from '../lib/finance.js';
 import { Icon, Money, Sheet, Bar } from '../components/ui.jsx';
 import { WhoFilter, OwnerPicker, MonthNav, WonInput, useTransactions, useWho, today, fmtDay } from '../components/fin.jsx';
 
-const lastDay = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
 
 export default function Cashflow() {
   const { fin } = useApp();
@@ -14,7 +13,7 @@ export default function Cashflow() {
   const [ym, setYm] = useState(() => toYm(new Date()));
   const [who, setWho] = useState('all');
   const [editing, setEditing] = useState(null);
-  const rows = useTransactions(`${ym}-01`, lastDay(ym));
+  const rows = useTransactions(`${ym}-01`, monthEnd(ym));
   const recent = useTransactions(null, null, { limit: 40 });
   const s = useMemo(() => monthSummary(rows || [], ym, who, me), [rows, ym, who, me]);
   const cats = useMemo(() => expenseByCategory(s.list, fin.txCats).slice(0, 5), [s.list, fin.txCats]);

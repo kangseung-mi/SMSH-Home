@@ -1,7 +1,7 @@
 // 예산 계산 테스트: npm run test:calc
 import { summarize } from '../src/lib/calc.js';
 import { autoEvents } from '../src/lib/autoEvents.js';
-import { assetValue, netWorth, monthSummary, loanSchedule, holdingValue, isStale, expenseByCategory } from '../src/lib/finance.js';
+import { monthEnd, assetValue, netWorth, monthSummary, loanSchedule, holdingValue, isStale, expenseByCategory } from '../src/lib/finance.js';
 import { readFileSync } from 'node:fs';
 let bad = 0;
 const eq = (name, a, b) => { const ok = a === b; if (!ok) bad++; console.log(ok ? '  ✓' : '  ✗', name, ok ? '' : `(${a} ≠ ${b})`); };
@@ -93,6 +93,8 @@ eq('만기일시상환: 이자는 매달 10,000', bullet[0].interest, 10000);
 eq('평가 기준일 31일 지나면 오래된 정보', isStale('2026-10-01', new Date('2026-11-28')), true);
 eq('평가 기준일 10일 전은 괜찮음', isStale('2026-11-18', new Date('2026-11-28')), false);
 
+eq('11월 마지막 날은 30일', monthEnd('2026-11'), '2026-11-30');
+eq('2028년 2월 마지막 날은 29일', monthEnd('2028-02'), '2028-02-29');
 console.log('\n[캘린더 자동 표시]');
 const sync = { purchase: true, delivery: true, payment: false, saving: true, maturity: true, loan: true };
 const ev = autoEvents({ sync,
