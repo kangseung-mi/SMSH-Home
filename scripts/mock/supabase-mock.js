@@ -57,6 +57,16 @@ db.calendar_events = [
   { id: uid(), workspace_id: WS, title: '입주 청소', starts_at: new Date(isoDay(2) + 'T00:00:00').toISOString(), ends_at: new Date(isoDay(2) + 'T00:00:00').toISOString(), all_day: true, category_id: db.event_categories[0].id, color: null, location: '새집', attendee: 'together', attendee_id: null, done: false, memo: '', link_kind: null, link_id: null },
   { id: uid(), workspace_id: WS, title: '결혼 1주년', starts_at: new Date(isoDay(9) + 'T18:30:00').toISOString(), ends_at: new Date(isoDay(9) + 'T21:00:00').toISOString(), all_day: false, category_id: db.event_categories[5].id, color: null, location: '', attendee: 'together', attendee_id: null, done: false, memo: '', link_kind: null, link_id: null }
 ];
+// ---- 3차 예시: 지난 몇 달 자산 기록, 목표 ----
+db.workspaces[0].snapshot_day = null;
+const mAgo = (k, day = 28) => { const d = new Date(); d.setMonth(d.getMonth() - k, day); return isoDay(Math.round((d - new Date()) / 864e5)); };
+db.asset_snapshots = [[5, 280e6, 150e6], [4, 290e6, 149.8e6], [2, 300e6, 149.2e6], [1, 312e6, 148.9e6]].map(([k, a, d]) => ({
+  id: uid(), workspace_id: WS, snapshot_on: mAgo(k), total_assets: a, total_debt: d, net_worth: a - d, invest_cost: 0, invest_value: 0,
+  by_type: { 임차보증금: 300e6 }, by_owner: { [ME]: { assets: a * 0.1, debt: 0 }, joint: { assets: a * 0.9, debt: d } }, by_holding: [], source: 'auto', created_at: now()
+}));
+db.savings_goals = [{ id: uid(), workspace_id: WS, name: '비상금', target_amount: 10000000, manual_amount: 500000, target_date: '2027-12-31', monthly_target: 700000, owner_id: null, memo: '', archived: false, sort_order: 1 }];
+db.goal_allocations = [{ id: uid(), workspace_id: WS, goal_id: db.savings_goals[0].id, asset_id: db.assets[1].id, amount: null }];
+db.budget_adjustments = [{ id: uid(), workspace_id: WS, old_total: 26000000, new_total: 29000000, changed_by: ME, changed_at: '2026-11-26T08:38:10Z' }];
 const listeners = new Set();
 const fire = () => listeners.forEach((f) => setTimeout(f, 50));
 
@@ -77,7 +87,7 @@ class Q {
   maybeSingle() { this.one = 'maybe'; return this; }
   single() { this.one = 'one'; return this; }
   insert(v) { this.op = 'insert'; this.v = v; return this; }
-  upsert(v) { this.op = 'upsert'; this.v = v; return this; }
+  upsert(v, o) { this.op = 'upsert'; this.v = v; this.oc = o?.onConflict ? o.onConflict.split(',') : ['workspace_id']; this.ign = o?.ignoreDuplicates; return this; }
   update(v) { this.op = 'update'; this.v = v; return this; }
   delete() { this.op = 'delete'; return this; }
   then(res, rej) { return Promise.resolve().then(() => this.exec()).then(res, rej); }
@@ -91,7 +101,7 @@ class Q {
     let rows;
     if (this.op === 'select') rows = T.filter(m);
     else if (this.op === 'insert') { const r = { id: uid(), created_at: now(), added_by: ME, ...this.v }; T.push(r); rows = [r]; fire(); }
-    else if (this.op === 'upsert') { const k = 'workspace_id'; const e = T.find((r) => r[k] === this.v[k]); if (e) Object.assign(e, this.v); else T.push({ ...this.v }); rows = [this.v]; fire(); }
+    else if (this.op === 'upsert') { const e = T.find((r) => this.oc.every((k) => r[k] === this.v[k])); if (e) { if (!this.ign) Object.assign(e, this.v); } else T.push({ id: uid(), created_at: now(), ...this.v }); rows = [this.v]; fire(); }
     else if (this.op === 'update') { rows = T.filter(m); rows.forEach((r) => Object.assign(r, this.v)); fire(); }
     else if (this.op === 'delete' && this.t === 'assets' && db.transactions.some((t) => this.f.length && T.filter(m).some((a) => a.id === t.from_asset_id || a.id === t.to_asset_id))) {
       return { data: null, error: { message: 'violates foreign key constraint' } };

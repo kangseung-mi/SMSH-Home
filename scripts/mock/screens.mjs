@@ -17,7 +17,6 @@ async function run(label, viewport) {
   await page.goto(URL); await page.waitForSelector('.dash');
   check('홈 대시보드가 떠요', await page.isVisible('text=신혼집 예산'));
   check('홈 예산 합계 15,965,372원', (await page.textContent('.card.wide')).includes('15,965,372'));
-  check('준비 중 카드에 숫자를 지어내지 않아요', !(await page.textContent('.card.soon')).match(/\d{1,3},\d{3}/));
   const noScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   check('가로 스크롤 없음', noScroll);
   await page.screenshot({ path: `${out}/${label}-home.png`, fullPage: true });
@@ -91,7 +90,8 @@ async function run(label, viewport) {
   // 설정
   if (label === 'pc') await page.click('.sidebar >> text=설정'); else await page.click('.topbar a[aria-label="설정"]');
   await page.waitForSelector('.settings');
-  await page.click('text=배우자 초대 코드 만들기');
+  if (await page.isVisible('text=배우자 초대 코드 만들기')) await page.click('text=배우자 초대 코드 만들기');
+  await page.waitForSelector('.code');
   check('초대 코드가 보여요', (await page.textContent('.code')) === 'K7MQ2P');
   check('분야 4개가 관리 목록에 보여요', (await page.locator('.cat-row').count()) === 4);
   check('가로 스크롤 없음', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));

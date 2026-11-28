@@ -12,7 +12,7 @@
     "test": "npm run test:calc && npm run test:db",
     "test:calc": "node scripts/test-calc.mjs",
     "test:db": "node scripts/test-db.mjs",
-    "test:screens": "node scripts/mock/screens.mjs /tmp && node scripts/mock/screens-phase2.mjs /tmp"
+    "test:screens": "node scripts/mock/screens.mjs /tmp && node scripts/mock/screens-phase2.mjs /tmp && node scripts/mock/screens-phase3.mjs /tmp"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.45.4",

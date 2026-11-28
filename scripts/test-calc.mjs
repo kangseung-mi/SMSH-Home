@@ -1,6 +1,7 @@
 // 예산 계산 테스트: npm run test:calc
 import { summarize } from '../src/lib/calc.js';
 import { autoEvents } from '../src/lib/autoEvents.js';
+import { buildSnapshot, needsAutoSnapshot, snapshotSeries, monthOverMonth, cashflowSeries, goalProgress, overAllocated } from '../src/lib/analytics.js';
 import { monthEnd, assetValue, netWorth, monthSummary, loanSchedule, holdingValue, isStale, expenseByCategory } from '../src/lib/finance.js';
 import { readFileSync } from 'node:fs';
 let bad = 0;
@@ -111,5 +112,47 @@ eq('적금 만기일 표시', keys.includes('asset:s1:maturity'), true);
 eq('대출 상환일 매달 (4번)', ev.filter((e) => e.source === 'loan').length, 4);
 eq('다 갚은 대출·보관한 자산은 안 보여요', ev.some((e) => ['l2', 'x'].includes(e.sourceId)), false);
 eq('연결 ID가 겹치지 않아요', new Set(keys).size, keys.length);
+
+console.log('\n[3차-1 분석·목표]');
+const snap = buildSnapshot({ assets, holdings, liabilities: liabs }, [ME, YOU], new Date('2026-11-30T12:00:00'));
+eq('기록: 순자산 = 총자산 − 총부채', snap.net_worth, snap.total_assets - snap.total_debt);
+eq('기록: 본인 자산 (통장 5,000,000)', snap.by_owner[ME].assets, 5000000);
+eq('기록: 공동 부채 100,000,000', snap.by_owner.joint.debt, 100000000);
+eq('기록: 유형별 금 1,000,000', snap.by_type['금'], 1000000);
+eq('기록: 종목 2개', snap.by_holding.length, 2);
+eq('기록일: 11월 말일(30일) 전에는 자동 기록 안 함', needsAutoSnapshot([], null, new Date('2026-11-29T10:00:00')), false);
+eq('기록일: 말일이면 자동 기록', needsAutoSnapshot([], null, new Date('2026-11-30T10:00:00')), true);
+eq('기록일: 이번 달 기록이 있으면 안 함', needsAutoSnapshot([{ snapshot_on: '2026-11-05' }], null, new Date('2026-11-30T10:00:00')), false);
+eq('기록일 25일: 25일부터 자동 기록', needsAutoSnapshot([], 25, new Date('2026-11-25T10:00:00')), true);
+const snaps = [
+  { snapshot_on: '2026-08-31', total_assets: 100, total_debt: 50, net_worth: 50, by_owner: { me: { assets: 60, debt: 0 }, you: { assets: 40, debt: 0 }, joint: { assets: 0, debt: 50 } }, by_type: { 금: 10 } },
+  { snapshot_on: '2026-10-15', total_assets: 150, total_debt: 45, net_worth: 105, by_owner: {}, by_type: {} },
+  { snapshot_on: '2026-10-31', total_assets: 160, total_debt: 40, net_worth: 120, by_owner: { me: { assets: 100, debt: 0 }, you: { assets: 60, debt: 0 }, joint: { assets: 0, debt: 40 } }, by_type: { 금: 12 } }
+];
+const s1y = snapshotSeries(snaps, { period: '1y', today: new Date('2026-11-28') });
+eq('1년: 달마다 마지막 기록 하나 (8월·10월 → 2점, 9월은 빈 칸)', s1y.map((x) => x.label).join(), '8월,10월');
+eq('10월은 31일 기록 사용 (순자산 120)', s1y[1].net, 120);
+eq('3개월: 같은 달이어도 기록마다 한 점 (8/31, 10/15, 10/31)', snapshotSeries(snaps, { period: '3m', today: new Date('2026-11-28') }).length, 3);
+eq('1개월: 최근 한 달 기록만 (10/31 하나)', snapshotSeries(snaps, { period: '1m', today: new Date('2026-11-28') }).length, 1);
+eq('배우자 필터: 자산 60', snapshotSeries(snaps, { who: 'partner', me: 'me', today: new Date('2026-11-28') })[1].assets, 60);
+eq('공동 필터: 부채 40', snapshotSeries(snaps, { who: 'joint', me: 'me', today: new Date('2026-11-28') })[1].debt, 40);
+eq('자산 유형 필터: 금 12, 부채는 표시 안 함', JSON.stringify([snapshotSeries(snaps, { type: '금', today: new Date('2026-11-28') })[1].assets, snapshotSeries(snaps, { type: '금', today: new Date('2026-11-28') })[1].debt]), '[12,null]');
+eq('전월 대비: 10월 말 120 − 8월 말 50 = +70', monthOverMonth(snaps).diff, 70);
+eq('기록이 한 달뿐이면 전월 대비 없음', monthOverMonth([snaps[0]]), null);
+const cf = cashflowSeries(txs, { period: '6m', today: new Date('2026-11-28') });
+eq('월별 수입·지출: 첫 거래 달(10월)부터만', cf.map((x) => x.label).join(), '10월,11월');
+eq('11월 지출 600,000 (환불 차감)', cf[1].expense, 600000);
+const g = { id: 'g1', target_amount: 10000000, manual_amount: 1000000, monthly_target: 500000, target_date: '2027-12-31' };
+const alloc = [{ goal_id: 'g1', asset_id: 'bank', amount: 2000000 }, { goal_id: 'g1', asset_id: 'gold', amount: null }];
+const gp = goalProgress(g, alloc, assets, holdings, new Date('2026-11-28'));
+eq('목표 현재 = 직접 1,000,000 + 통장 2,000,000 + 금 전액 1,000,000', gp.current, 4000000);
+eq('목표 달성률 40%', gp.rate, 0.4);
+eq('남은 금액 6,000,000', gp.remaining, 6000000);
+eq('예상 달성: 매달 500,000 → 12개월 뒤 (2027-11)', gp.eta, '2027-11');
+eq('목표일(2027-12) 안에 달성 가능', gp.onTrack, true);
+eq('목표일까지 매달 필요한 금액 (13개월 → 461,539)', gp.needMonthly, 461539);
+eq('목표 금액은 총자산에 더하지 않아요 (총자산 그대로)', netWorth(assets, holdings, liabs).totalAssets, nw.totalAssets);
+eq('같은 자산을 자산보다 많이 잡으면 알려 줘요', overAllocated([{ goal_id: 'g1', asset_id: 'bank', amount: 4000000 }, { goal_id: 'g2', asset_id: 'bank', amount: 2000000 }], assets, holdings).length, 1);
+eq('넘치지 않으면 경고 없음', overAllocated(alloc, assets, holdings).length, 0);
 console.log(bad ? `\n${bad}개 실패` : '\n계산 테스트 모두 통과');
 process.exit(bad ? 1 : 0);

@@ -135,6 +135,7 @@ export default function Settings() {
             onChange={(e) => { const v = parseWon(e.target.value); setTotal(v ? won(v) : ''); }} /></label>
           <button className="btn ghost">저장</button>
         </form>
+        <BudgetHistory />
         <h3>분야 관리</h3>
         <ul className="cats">
           {budget.categories.map((c) => <CatRow key={c.id} c={c} count={budget.items.filter((i) => i.category_id === c.id).length} />)}
@@ -255,5 +256,31 @@ function EditableTag({ c, table, withColor }) {
         ? <button type="button" className="text-btn danger" onClick={() => actions.deleteRow(table, c.id, '카테고리를 지웠어요').catch(() => setConfirm(false))}>삭제</button>
         : <button type="button" className="text-btn" aria-label={`${c.name} 삭제`} onClick={() => setConfirm(true)}>×</button>}
     </li>
+  );
+}
+
+// 총 예산을 바꾼 기록 (자동으로 남아요)
+function BudgetHistory() {
+  const { wsId, budget, memberName } = useApp();
+  const [rows, setRows] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!wsId || !open) return;
+    supabase.from('budget_adjustments').select('*').eq('workspace_id', wsId).order('changed_at', { ascending: false }).limit(20)
+      .then(({ data, error }) => setRows(error ? [] : data));
+  }, [wsId, open, budget.total]);
+  return (
+    <div className="budget-history">
+      <button type="button" className="link small" onClick={() => setOpen(!open)}>{open ? '예산 변경 이력 접기' : '예산 변경 이력 보기'}</button>
+      {open && (rows == null ? <p className="muted small">불러오는 중…</p> : !rows.length ? <p className="muted small">아직 바꾼 기록이 없어요.</p> : (
+        <ul className="adj-list">
+          {rows.map((r) => {
+            const d = Number(r.new_total) - Number(r.old_total);
+            const t = new Date(r.changed_at);
+            return <li key={r.id}><span className="muted small">{t.getMonth() + 1}/{t.getDate()} {memberName(r.changed_by) || ''}</span><span className="num">{won(r.old_total)} → {won(r.new_total)}원</span><b className={`num ${d < 0 ? 'over' : 'pos'}`}>{d > 0 ? '+' : ''}{won(d)}</b></li>;
+          })}
+        </ul>
+      ))}
+    </div>
   );
 }

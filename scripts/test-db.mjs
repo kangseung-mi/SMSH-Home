@@ -221,5 +221,25 @@ ok('빈 공간에 혼자 있던 사람은 초대 코드로 옮겨 가요', moved
 ok('옮긴 뒤 원래 빈 공간은 지워져요', (await q(`select id from workspaces where id=$1`, [wsE])).length === 0);
 ok('이름 칸을 비우면 원래 쓰던 이름을 그대로 써요', (await as(D, () => q(`select display_name n from workspace_members where user_id=$1`, [E])))[0].n === '이');
 ok('옮겨 온 사람에게 그 집 분야가 보여요', (await as(E, () => q('select id from budget_categories'))).length === 4);
+
+console.log('\n[3차-1] 자산 기록 · 저축 목표 · 예산 변경 이력');
+await as(A, () => q(`insert into asset_snapshots(workspace_id,snapshot_on,total_assets,total_debt,net_worth) values ($1,'2026-10-31',100,40,60)`, [wsA]));
+ok('배우자도 자산 기록이 보여요', (await as(B, () => q('select id from asset_snapshots'))).length === 1);
+ok('다른 집은 자산 기록이 안 보여요', (await as(C, () => q('select id from asset_snapshots'))).length === 0);
+await throws('같은 날 기록은 하나만', () => as(B, () => q(`insert into asset_snapshots(workspace_id,snapshot_on,total_assets,total_debt,net_worth) values ($1,'2026-10-31',1,0,1)`, [wsA])), /duplicate|unique/);
+await throws('순자산 = 총자산 − 총부채가 아니면 거절', () => as(A, () => q(`insert into asset_snapshots(workspace_id,snapshot_on,total_assets,total_debt,net_worth) values ($1,'2026-11-01',100,40,99)`, [wsA])), /check/);
+const goal = (await one(A, `insert into savings_goals(workspace_id,name,target_amount) values ($1,'비상금',10000000) returning id`, [wsA])).id;
+await as(B, () => q(`insert into goal_allocations(workspace_id,goal_id,asset_id) values ($1,$2,$3)`, [wsA, goal, saving]));
+ok('배우자가 목표에 자산을 연결할 수 있어요', (await as(A, () => q('select id from goal_allocations'))).length === 1);
+await throws('다른 집 자산은 목표에 연결할 수 없어요', () => as(A, () => q(`insert into goal_allocations(workspace_id,goal_id,asset_id) values ($1,$2,$3)`, [wsA, goal, cBank])), /찾을 수 없/);
+await throws('목표 금액 0원은 안 돼요', () => as(A, () => q(`insert into savings_goals(workspace_id,name,target_amount) values ($1,'x',0)`, [wsA])), /check/);
+ok('다른 집은 목표가 안 보여요', (await as(C, () => q('select id from savings_goals'))).length === 0);
+await as(A, () => q(`update budget_settings set total_budget = 30000000 where workspace_id=$1`, [wsA]));
+const adj = await as(B, () => q(`select old_total, new_total from budget_adjustments order by changed_at desc limit 1`));
+ok('총 예산을 바꾸면 이력이 자동으로 남아요 (29,000,000 → 30,000,000)', Number(adj[0]?.old_total) === 29000000 && Number(adj[0]?.new_total) === 30000000);
+await throws('예산 변경 이력은 직접 쓸 수 없어요', () => as(A, () => q(`insert into budget_adjustments(workspace_id,old_total,new_total) values ($1,1,2)`, [wsA])), /row-level security|permission/);
+ok('다른 집은 예산 변경 이력이 안 보여요', (await as(C, () => q('select id from budget_adjustments'))).length === 0);
+await as(A, () => q(`update workspaces set snapshot_day = 25 where id=$1`, [wsA]));
+await throws('자동 기록일은 1~28일', () => as(A, () => q(`update workspaces set snapshot_day = 31 where id=$1`, [wsA])), /check/);
 console.log(`\n결과: ${passed}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);

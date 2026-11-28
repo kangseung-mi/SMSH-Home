@@ -8,10 +8,17 @@ import {
 } from '../lib/finance.js';
 import { Icon, Money, Sheet, Bar, pct } from '../components/ui.jsx';
 import { WhoFilter, OwnerPicker, WonInput, useWho, today, fmtMD } from '../components/fin.jsx';
+import Analysis from './Analysis.jsx';
+import Goals from './Goals.jsx';
 
 const GROUP_COLORS = ['var(--accent)', '#8B7CF6', '#F59E0B', '#94A3B8'];
 const TAB_KEY = 'woorijip.assetsTab';
-const readTab = () => { try { return localStorage.getItem(TAB_KEY) === 'debt' ? 'debt' : 'asset'; } catch { return 'asset'; } };
+const TABS = [['asset', '자산'], ['debt', '부채'], ['analysis', '분석'], ['goals', '목표']];
+const readTab = () => {
+  const h = typeof location !== 'undefined' ? location.hash.slice(1) : '';
+  if (TABS.some(([k]) => k === h)) return h;
+  try { const v = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === v) ? v : 'asset'; } catch { return 'asset'; }
+};
 
 export default function Assets() {
   const { fin } = useApp();
@@ -21,7 +28,7 @@ export default function Assets() {
   const [showArchived, setShowArchived] = useState(false);
   const [editAsset, setEditAsset] = useState(null);
   const [editLiab, setEditLiab] = useState(null);
-  const setTab = (t) => { setTabState(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* 괜찮아요 */ } };
+  const setTab = (t) => { setTabState(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* 괜찮아요 */ } try { history.replaceState(null, '', `#${t}`); } catch { /* 괜찮아요 */ } };
   const nw = useMemo(() => netWorth(fin.assets, fin.holdings, fin.liabilities, who, me), [fin, who, me]);
 
   if (!fin.loaded) return <div className="page"><p className="empty">자산을 불러오는 중이에요…</p></div>;
@@ -47,19 +54,26 @@ export default function Assets() {
             <span key={g.group}><i style={{ background: GROUP_COLORS[nw.byGroup.indexOf(g)] }} />{g.group} {pct(g.value / nw.totalAssets)}</span>
           ))}</div>
         </>}
-        <p className="muted small">공동 자산은 한 번만 더하고, 지분을 정한 자산은 지분만큼만 더해요. 전월 대비 증감과 추이 차트는 3차 업데이트(자산 기록 저장)에서 열려요.</p>
+        <p className="muted small">공동 자산은 한 번만 더하고, 지분을 정한 자산은 지분만큼만 더해요. 추이와 전월 대비는 ‘분석’ 탭에서 볼 수 있어요.</p>
       </section>
 
-      <WhoFilter value={who} onChange={setWho} />
-      <div className="toolbar">
-        <div className="seg compact" role="tablist" aria-label="자산·부채">
-          <button type="button" role="tab" aria-selected={tab === 'asset'} onClick={() => setTab('asset')}>자산 {fin.assets.filter((a) => !a.archived).length}</button>
-          <button type="button" role="tab" aria-selected={tab === 'debt'} onClick={() => setTab('debt')}>부채 {fin.liabilities.filter((l) => !l.archived).length}</button>
-        </div>
-        <button type="button" className="btn primary" onClick={() => (tab === 'asset' ? setEditAsset({}) : setEditLiab({}))}><Icon name="plus" size={18} />{tab === 'asset' ? '자산 추가' : '부채 추가'}</button>
+      <div className="seg tabs4" role="tablist" aria-label="자산 관리 보기">
+        {TABS.map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
+            {l}{k === 'asset' ? ` ${fin.assets.filter((a) => !a.archived).length}` : k === 'debt' ? ` ${fin.liabilities.filter((x) => !x.archived).length}` : k === 'goals' && fin.goals.length ? ` ${fin.goals.filter((g) => !g.archived).length}` : ''}
+          </button>
+        ))}
       </div>
+      {tab === 'analysis' && <Analysis />}
+      {tab === 'goals' && <Goals />}
+      {(tab === 'asset' || tab === 'debt') && (
+        <div className="toolbar">
+          <WhoFilter value={who} onChange={setWho} />
+          <button type="button" className="btn primary" onClick={() => (tab === 'asset' ? setEditAsset({}) : setEditLiab({}))}><Icon name="plus" size={18} />{tab === 'asset' ? '자산 추가' : '부채 추가'}</button>
+        </div>
+      )}
 
-      {tab === 'asset' ? (
+      {tab === 'asset' && (
         !assets.length ? <p className="empty">등록한 자산이 없어요. <b>자산 추가</b>로 통장, 적금, 주식 계좌 등을 등록해 보세요.</p> : (
           <div className="groups">
             {ASSET_TYPES.map((g) => {
@@ -75,14 +89,15 @@ export default function Assets() {
             })}
           </div>
         )
-      ) : (
+      )}
+      {tab === 'debt' && (
         !liabs.length ? <p className="empty">등록한 부채가 없어요. 대출이 있다면 <b>부채 추가</b>로 등록하고 상환을 기록해 보세요.</p> : (
           <div className="room">
             {liabs.map((l) => <LiabRow key={l.id} l={l} label={label} onEdit={() => setEditLiab(l)} />)}
           </div>
         )
       )}
-      {archivedCount > 0 && <button type="button" className="link" onClick={() => setShowArchived(!showArchived)}>{showArchived ? '보관한 항목 숨기기' : `보관한 항목 ${archivedCount}개 보기`}</button>}
+      {(tab === 'asset' || tab === 'debt') && archivedCount > 0 && <button type="button" className="link" onClick={() => setShowArchived(!showArchived)}>{showArchived ? '보관한 항목 숨기기' : `보관한 항목 ${archivedCount}개 보기`}</button>}
 
       {editAsset && <AssetForm key={editAsset.id || 'new'} asset={editAsset} onClose={() => setEditAsset(null)} />}
       {editLiab && <LiabForm key={editLiab.id || 'new'} liab={editLiab} onClose={() => setEditLiab(null)} />}

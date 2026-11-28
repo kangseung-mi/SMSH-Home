@@ -6,15 +6,13 @@ import { useApp } from '../lib/store.jsx';
 import { summarize } from '../lib/calc.js';
 import { netWorth, monthSummary, monthEnd, ym as toYm } from '../lib/finance.js';
 import { autoEvents } from '../lib/autoEvents.js';
+import { monthOverMonth, snapshotSeries, goalProgress } from '../lib/analytics.js';
+import { LineChart } from '../components/charts.jsx';
 import { won } from '../lib/format.js';
 import { Money, Bar, Icon, pct } from '../components/ui.jsx';
 import { useTransactions, useEvents, today, fmtDay } from '../components/fin.jsx';
 
 const GROUP_COLORS = ['var(--accent)', '#8B7CF6', '#F59E0B', '#94A3B8'];
-const SOON = [
-  { to: '/assets', title: '월별 순자산 추이 · 전월 대비', desc: '매달 자산 기록(스냅샷)을 남기면 변화가 보여요' },
-  { to: '/assets', title: '저축 목표 달성률', desc: '비상금, 여행 자금 등 목표별 진행 상황' }
-];
 const addDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 export default function Home() {
@@ -33,6 +31,9 @@ export default function Home() {
       .map((a) => ({ key: a.key, date: a.date, title: a.title, color: fin.eventCats.find((c) => c.name === a.cat)?.color, auto: true }));
     return [...manual, ...autos].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
   }, [evs, budget.items, fin, workspace?.calendar_sync, t, until]);
+  const mom = useMemo(() => monthOverMonth(fin.snapshots), [fin.snapshots]);
+  const trend = useMemo(() => snapshotSeries(fin.snapshots, { period: '1y' }), [fin.snapshots]);
+  const goals = useMemo(() => fin.goals.filter((g) => !g.archived).map((g) => ({ g, p: goalProgress(g, fin.allocations, fin.assets, fin.holdings) })), [fin]);
   const base = Math.max(s.budget, s.net) || 1;
   const partner = members.find((x) => x.user_id !== userId);
 
@@ -40,7 +41,7 @@ export default function Home() {
     <div className="page">
       <p className="greet">{memberName(userId) || '안녕하세요'}님{partner ? `, ${memberName(partner.user_id)}님과 함께 쓰고 있어요.` : '. 설정에서 배우자를 초대할 수 있어요.'}</p>
       <div className="dash">
-        <Link to="/assets" className="card">
+        <Link to="/assets#asset" className="card">
           <div className="card-head"><h2>부부 전체 자산</h2><Icon name="chevron" size={18} /></div>
           {!fin.loaded ? <p className="muted">불러오는 중…</p> : !fin.assets.length && !fin.liabilities.length
             ? <p className="muted small">자산 관리에서 통장·적금·대출을 등록하면 순자산이 보여요.</p> : <>
@@ -48,7 +49,7 @@ export default function Home() {
               <dl className="kv">
                 <div><dt>총자산</dt><dd><Money value={nw.totalAssets} /></dd></div>
                 <div><dt>총부채</dt><dd><Money value={nw.totalDebt} /></dd></div>
-                <div><dt>전월 대비</dt><dd className="muted small">3차에서 열려요</dd></div>
+                <div><dt>전월 대비</dt><dd>{mom ? <Money value={Math.abs(mom.diff)} sign={mom.diff < 0 ? '-' : '+'} className={mom.diff < 0 ? 'over' : 'pos'} /> : <span className="muted small">기록이 두 달 쌓이면 보여요</span>}</dd></div>
               </dl>
             </>}
         </Link>
@@ -113,12 +114,26 @@ export default function Home() {
           </>}
         </Link>
 
-        {SOON.map((c) => (
-          <Link key={c.title} to={c.to} className="card soon">
-            <div className="card-head"><h2>{c.title}</h2><span className="badge">3차 예정</span></div>
-            <p className="muted small">{c.desc}</p>
-          </Link>
-        ))}
+        <div className="card">
+          <Link to="/assets#analysis" className="card-head card-link"><h2>월별 순자산 추이</h2><Icon name="chevron" size={18} /></Link>
+          {trend.length < 2
+            ? <p className="muted small">자산 기록이 2개 이상 쌓이면 추이가 그려져요. 기록은 매월 자동으로 남거나, 자산 관리 › 분석에서 바로 남길 수 있어요.</p>
+            : <LineChart data={trend} ariaLabel="월별 순자산 추이" series={[{ key: 'net', name: '순자산', color: '#8B7CF6' }]} />}
+        </div>
+
+        <Link to="/assets#goals" className="card">
+          <div className="card-head"><h2>저축 목표 달성률</h2><Icon name="chevron" size={18} /></div>
+          {!goals.length ? <p className="muted small">비상금, 여행 자금 같은 목표를 자산 관리 › 목표에서 만들어 보세요.</p> : (
+            <ul className="rates">
+              {goals.slice(0, 4).map(({ g, p }) => (
+                <li key={g.id}>
+                  <div className="rate-top"><span>{g.name}</span><span className="num">{pct(p.rate)}</span></div>
+                  <Bar label={`${g.name} ${pct(p.rate)}`} parts={[{ pct: p.rate * 100, color: p.rate >= 1 ? 'var(--ok)' : 'var(--accent)' }]} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Link>
       </div>
     </div>
   );

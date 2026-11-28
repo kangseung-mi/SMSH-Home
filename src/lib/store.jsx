@@ -1,6 +1,7 @@
 // 앱 전체가 함께 쓰는 데이터(로그인, 우리집 공간, 예산)를 관리해요.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase, errorText } from './supabase.js';
+import { buildSnapshot, needsAutoSnapshot } from './analytics.js';
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -22,7 +23,7 @@ export function AppProvider({ children }) {
   const [budget, setBudget] = useState({ loaded: false, total: 0, categories: [], items: [] });
   const [thumbs, setThumbs] = useState({});
   // 2차: 자산·부채·카테고리 (양이 적어서 한 번에), 거래·일정은 화면에서 기간별로 불러와요
-  const [fin, setFin] = useState({ loaded: false, assets: [], holdings: [], liabilities: [], repayments: [], txCats: [], eventCats: [] });
+  const [fin, setFin] = useState({ loaded: false, assets: [], holdings: [], liabilities: [], repayments: [], txCats: [], eventCats: [], snapshots: [], goals: [], allocations: [] });
   const [txVersion, setTxVersion] = useState(0);   // 거래·일정이 바뀌면 1씩 늘어요 → 화면이 다시 불러와요
   const [toast, setToast] = useState(null);
   const [hidden, setHidden] = useLocalFlag('woorijip.hideAmounts', false);
@@ -89,6 +90,16 @@ export function AppProvider({ children }) {
       supabase.from('transaction_categories').select('*').eq('workspace_id', wsId).order('sort_order').order('created_at'),
       supabase.from('event_categories').select('*').eq('workspace_id', wsId).order('sort_order').order('created_at')
     ]);
+    // 3차: 표가 아직 없으면(3차 SQL 실행 전) 빈 목록으로 두고 안내만 보여요
+    const r3 = await Promise.all([
+      supabase.from('asset_snapshots').select('*').eq('workspace_id', wsId).order('snapshot_on'),
+      supabase.from('savings_goals').select('*').eq('workspace_id', wsId).order('sort_order').order('created_at'),
+      supabase.from('goal_allocations').select('*').eq('workspace_id', wsId)
+    ]);
+    const missing3 = r3.some((x) => x.error && /PGRST205|42P01|does not exist|Could not find the table/i.test(`${x.error.code} ${x.error.message}`));
+    const err3 = r3.find((x) => x.error && !missing3);
+    if (err3) return fail(err3.error);
+    const [sn, gl, al] = r3.map((x) => x.data || []);
     const err = r.find((x) => x.error);
     if (err) {
       // 2차 SQL을 아직 실행하지 않았으면 표가 없어요 → 오류 대신 안내를 보여 줘요
@@ -98,7 +109,7 @@ export function AppProvider({ children }) {
       return fail(err.error);
     }
     const [a, h, l, rp, tc, ec] = r.map((x) => x.data);
-    setFin({ loaded: true, assets: a, holdings: h, liabilities: l, repayments: rp, txCats: tc, eventCats: ec });
+    setFin({ loaded: true, assets: a, holdings: h, liabilities: l, repayments: rp, txCats: tc, eventCats: ec, snapshots: sn, goals: gl, allocations: al, needs3: missing3 });
   }, [wsId, fail]);
 
   // 처음 한 번 불러오고, 이후에는 실시간 알림이 올 때만 다시 불러와요 (반복 조회 없음)
@@ -108,7 +119,7 @@ export function AppProvider({ children }) {
     const timers = new Map();
     const reload = (fn) => () => { clearTimeout(timers.get(fn)); timers.set(fn, setTimeout(fn, 250)); };
     const bumpTx = () => setTxVersion((v) => v + 1);
-    const finTables = ['assets', 'asset_holdings', 'liabilities', 'loan_repayments', 'transaction_categories', 'event_categories'];
+    const finTables = ['assets', 'asset_holdings', 'liabilities', 'loan_repayments', 'transaction_categories', 'event_categories', 'asset_snapshots', 'savings_goals', 'goal_allocations'];
     const ch = supabase.channel(`ws-${wsId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'budget_items', filter: `workspace_id=eq.${wsId}` }, reload(loadBudget))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'budget_categories', filter: `workspace_id=eq.${wsId}` }, reload(loadBudget))
@@ -134,6 +145,18 @@ export function AppProvider({ children }) {
       setThumbs((prev) => { const n = { ...prev }; data.forEach((d) => { if (d.signedUrl) n[d.path] = d.signedUrl; }); return n; });
     });
   }, [budget.items]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 자산 자동 기록: 이번 달 기록이 없고 기록일(말일 또는 정한 날)이 지났으면 앱을 열 때 한 번 남겨요
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (!wsId || !fin.loaded || fin.needsSetup || fin.needs3 || !workspace || autoTried.current) return;
+    if (!fin.assets.length && !fin.liabilities.length) return;
+    if (!needsAutoSnapshot(fin.snapshots, workspace.snapshot_day)) return;
+    autoTried.current = true;
+    const row = { ...buildSnapshot(fin, members.map((m) => m.user_id)), workspace_id: wsId, source: 'auto' };
+    supabase.from('asset_snapshots').upsert(row, { onConflict: 'workspace_id,snapshot_on', ignoreDuplicates: true })
+      .then(({ error }) => { if (!error) { notify('이번 달 자산을 기록했어요'); loadFin(); } });
+  }, [wsId, fin, workspace, members, notify, loadFin]);
 
   // ----- 동작 -----
   const run = useCallback(async (p, okText) => {
@@ -240,6 +263,23 @@ export function AppProvider({ children }) {
       await run(supabase.rpc('delete_transaction', { p_id: id }), '삭제했어요');
       await loadFin(); setTxVersion((v) => v + 1);
     },
+    // ----- 3차: 자산 기록 · 목표 -----
+    async recordSnapshot() {
+      const row = { ...buildSnapshot(fin, members.map((m) => m.user_id)), workspace_id: wsId, source: 'manual' };
+      await run(supabase.from('asset_snapshots').upsert(row, { onConflict: 'workspace_id,snapshot_on' }), '오늘 자산을 기록했어요');
+      await loadFin();
+    },
+    async setSnapshotDay(day) {
+      setWorkspace((w) => ({ ...w, snapshot_day: day }));
+      await run(supabase.from('workspaces').update({ snapshot_day: day }).eq('id', wsId), '자동 기록일을 바꿨어요');
+    },
+    async saveGoal(goal, allocs) {
+      const saved = await actions.saveRow('savings_goals', goal, goal.id ? '목표를 저장했어요' : '목표를 추가했어요');
+      // 연결한 자산은 통째로 바꿔요 (지운 것은 빼고, 새로 고른 것은 넣고)
+      await run(supabase.from('goal_allocations').delete().eq('goal_id', saved.id));
+      if (allocs.length) await run(supabase.from('goal_allocations').insert(allocs.map((x) => ({ workspace_id: wsId, goal_id: saved.id, asset_id: x.asset_id, amount: x.amount }))));
+      await loadFin();
+    },
     // ----- 2차: 일정 -----
     async saveEvent(ev) {
       const { id, ...rest } = ev;
@@ -255,7 +295,7 @@ export function AppProvider({ children }) {
       await run(supabase.from('workspaces').update({ calendar_sync: sync }).eq('id', wsId));
     },
     async signOut() { await supabase.auth.signOut(); setWorkspace(null); setBudget({ loaded: false, total: 0, categories: [], items: [] }); }
-  }), [run, notify, fail, wsId, userId, loadMembership, loadWorkspace, loadBudget, loadFin, budget.categories]);
+  }), [run, notify, fail, wsId, userId, loadMembership, loadWorkspace, loadBudget, loadFin, budget.categories, fin, members]);
 
   const memberName = useCallback((uid) => {
     const m = members.find((x) => x.user_id === uid);
