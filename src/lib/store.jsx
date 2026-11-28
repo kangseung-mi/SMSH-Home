@@ -21,6 +21,9 @@ export function AppProvider({ children }) {
   const [workspace, setWorkspace] = useState(null);
   const [budget, setBudget] = useState({ loaded: false, total: 0, categories: [], items: [] });
   const [thumbs, setThumbs] = useState({});
+  // 2차: 자산·부채·카테고리 (양이 적어서 한 번에), 거래·일정은 화면에서 기간별로 불러와요
+  const [fin, setFin] = useState({ loaded: false, assets: [], holdings: [], liabilities: [], repayments: [], txCats: [], eventCats: [] });
+  const [txVersion, setTxVersion] = useState(0);   // 거래·일정이 바뀌면 1씩 늘어요 → 화면이 다시 불러와요
   const [toast, setToast] = useState(null);
   const [hidden, setHidden] = useLocalFlag('woorijip.hideAmounts', false);
   const toastTimer = useRef();
@@ -76,23 +79,51 @@ export function AppProvider({ children }) {
     setBudget({ loaded: true, total: Number(s.data?.total_budget) || 0, categories: c.data, items: i.data });
   }, [wsId, fail]);
 
+  const loadFin = useCallback(async () => {
+    if (!wsId) return;
+    const r = await Promise.all([
+      supabase.from('assets').select('*').eq('workspace_id', wsId).order('created_at'),
+      supabase.from('asset_holdings').select('*').eq('workspace_id', wsId).order('created_at'),
+      supabase.from('liabilities').select('*').eq('workspace_id', wsId).order('created_at'),
+      supabase.from('loan_repayments').select('*').eq('workspace_id', wsId).order('paid_on', { ascending: false }),
+      supabase.from('transaction_categories').select('*').eq('workspace_id', wsId).order('sort_order').order('created_at'),
+      supabase.from('event_categories').select('*').eq('workspace_id', wsId).order('sort_order').order('created_at')
+    ]);
+    const err = r.find((x) => x.error);
+    if (err) {
+      // 2차 SQL을 아직 실행하지 않았으면 표가 없어요 → 오류 대신 안내를 보여 줘요
+      if (/PGRST205|42P01|does not exist|Could not find the table/i.test(`${err.error.code} ${err.error.message}`)) {
+        setFin((f) => ({ ...f, loaded: true, needsSetup: true })); return;
+      }
+      return fail(err.error);
+    }
+    const [a, h, l, rp, tc, ec] = r.map((x) => x.data);
+    setFin({ loaded: true, assets: a, holdings: h, liabilities: l, repayments: rp, txCats: tc, eventCats: ec });
+  }, [wsId, fail]);
+
   // 처음 한 번 불러오고, 이후에는 실시간 알림이 올 때만 다시 불러와요 (반복 조회 없음)
   useEffect(() => {
     if (!wsId) return;
-    loadWorkspace(); loadBudget();
-    let t;
-    const reload = (fn) => () => { clearTimeout(t); t = setTimeout(fn, 250); };
+    loadWorkspace(); loadBudget(); loadFin();
+    const timers = new Map();
+    const reload = (fn) => () => { clearTimeout(timers.get(fn)); timers.set(fn, setTimeout(fn, 250)); };
+    const bumpTx = () => setTxVersion((v) => v + 1);
+    const finTables = ['assets', 'asset_holdings', 'liabilities', 'loan_repayments', 'transaction_categories', 'event_categories'];
     const ch = supabase.channel(`ws-${wsId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'budget_items', filter: `workspace_id=eq.${wsId}` }, reload(loadBudget))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'budget_categories', filter: `workspace_id=eq.${wsId}` }, reload(loadBudget))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'budget_settings', filter: `workspace_id=eq.${wsId}` }, reload(loadBudget))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'workspace_members', filter: `workspace_id=eq.${wsId}` }, reload(loadWorkspace))
-      .subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'workspaces', filter: `id=eq.${wsId}` }, reload(loadWorkspace))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions', filter: `workspace_id=eq.${wsId}` }, reload(bumpTx))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_events', filter: `workspace_id=eq.${wsId}` }, reload(bumpTx));
+    finTables.forEach((tb) => ch.on('postgres_changes', { event: '*', schema: 'public', table: tb, filter: `workspace_id=eq.${wsId}` }, reload(loadFin)));
+    ch.subscribe();
     // 다른 앱을 보다가 돌아오면 한 번 새로 불러와요 (끊겼던 동안의 변경 반영)
-    const onVis = () => { if (document.visibilityState === 'visible') { loadBudget(); } };
+    const onVis = () => { if (document.visibilityState === 'visible') { loadBudget(); loadFin(); bumpTx(); } };
     document.addEventListener('visibilitychange', onVis);
-    return () => { clearTimeout(t); supabase.removeChannel(ch); document.removeEventListener('visibilitychange', onVis); };
-  }, [wsId, loadWorkspace, loadBudget]);
+    return () => { timers.forEach((t) => clearTimeout(t)); supabase.removeChannel(ch); document.removeEventListener('visibilitychange', onVis); };
+  }, [wsId, loadWorkspace, loadBudget, loadFin]);
 
   // 썸네일: 비공개 저장소라 잠깐 쓸 수 있는 주소를 받아 와요
   useEffect(() => {
@@ -175,8 +206,56 @@ export function AppProvider({ children }) {
       notify(`복원했어요: 분야 ${r.categories}개, 항목 ${r.items}개`);
       loadBudget();
     },
+    // ----- 2차: 자산·부채 -----
+    async saveRow(table, row, okText) {
+      const { id, ...rest } = row;
+      const res = id
+        ? await run(supabase.from(table).update(rest).eq('id', id).select().single(), okText)
+        : await run(supabase.from(table).insert({ ...rest, workspace_id: wsId }).select().single(), okText);
+      await loadFin(); return res;
+    },
+    async deleteRow(table, id, okText) {
+      const { error } = await supabase.from(table).delete().eq('id', id);
+      if (error) {
+        if (/foreign key|violates/i.test(error.message)) { notify('거래나 상환 기록이 있어서 삭제할 수 없어요. 대신 ‘보관’해 주세요.', 'err'); throw error; }
+        fail(error); throw error;
+      }
+      notify(okText || '삭제했어요'); await loadFin();
+    },
+    async recordPayment(p) {
+      await run(supabase.rpc('record_loan_payment', p), '상환을 기록했어요');
+      await loadFin(); setTxVersion((v) => v + 1);
+    },
+    async deletePayment(id) {
+      await run(supabase.rpc('delete_loan_payment', { p_id: id }), '상환 기록을 지웠어요');
+      await loadFin(); setTxVersion((v) => v + 1);
+    },
+    // ----- 2차: 거래 -----
+    async saveTx(p) {
+      const id = await run(supabase.rpc('save_transaction', { p_ws: wsId, p }), p.id ? '저장했어요' : '기록했어요');
+      await Promise.all([loadFin(), p.budget_item_id ? loadBudget() : null]); setTxVersion((v) => v + 1);
+      return id;
+    },
+    async deleteTx(id) {
+      await run(supabase.rpc('delete_transaction', { p_id: id }), '삭제했어요');
+      await loadFin(); setTxVersion((v) => v + 1);
+    },
+    // ----- 2차: 일정 -----
+    async saveEvent(ev) {
+      const { id, ...rest } = ev;
+      if (id) await run(supabase.from('calendar_events').update(rest).eq('id', id), '저장했어요');
+      else await run(supabase.from('calendar_events').insert({ ...rest, workspace_id: wsId }), '일정을 추가했어요');
+      setTxVersion((v) => v + 1);
+    },
+    async deleteEvent(id) {
+      await run(supabase.from('calendar_events').delete().eq('id', id), '일정을 지웠어요'); setTxVersion((v) => v + 1);
+    },
+    async setCalendarSync(sync) {
+      setWorkspace((w) => ({ ...w, calendar_sync: sync }));
+      await run(supabase.from('workspaces').update({ calendar_sync: sync }).eq('id', wsId));
+    },
     async signOut() { await supabase.auth.signOut(); setWorkspace(null); setBudget({ loaded: false, total: 0, categories: [], items: [] }); }
-  }), [run, notify, wsId, userId, loadMembership, loadWorkspace, loadBudget, budget.categories]);
+  }), [run, notify, fail, wsId, userId, loadMembership, loadWorkspace, loadBudget, loadFin, budget.categories]);
 
   const memberName = useCallback((uid) => {
     const m = members.find((x) => x.user_id === uid);
@@ -187,7 +266,8 @@ export function AppProvider({ children }) {
   const value = {
     session, userId, email: session?.user?.email, recovery, setRecovery,
     membership, workspace, members, memberName,
-    budget, thumbs, actions, hidden, setHidden, toast, notify, fail
+    budget, thumbs, actions, hidden, setHidden, toast, notify, fail,
+    fin, txVersion, wsId
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

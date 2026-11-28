@@ -19,6 +19,44 @@ const db = {
     added_by: ME, created_at: i.created_at, updated_at: i.created_at
   }))
 };
+db.workspaces[0].calendar_sync = { purchase: true, delivery: true, payment: true, saving: true, maturity: true, loan: true };
+db.budget_items.find((i) => i.name.includes('화장대')).delivery_on = isoDay(5);
+
+// ---- 2차 예시 데이터 (날짜는 오늘 기준) ----
+function isoDay(off = 0) { const d = new Date(); d.setDate(d.getDate() + off); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+const ym0 = isoDay(0).slice(0, 7);
+const tc = (kind, names) => names.map((n, i) => ({ id: uid(), workspace_id: WS, kind, name: n, sort_order: i }));
+db.transaction_categories = [...tc('income', ['월급', '상여금', '부수입', '이자 수익', '배당금', '기타 수입']),
+  ...tc('expense', ['식비', '생활비', '주거비', '관리비', '교통비', '통신비', '보험료', '의료비', '경조사', '여행', '개인 용돈', '대출 이자', '신혼집 구매', '기타'])];
+const ecNames = ['이사', '인테리어', '가전·가구 배송', '설치 및 시공', '가족 행사', '기념일', '여행', '데이트', '개인 일정', '월급날', '적금 납입', '예적금 만기', '대출 상환', '카드 결제', '기타'];
+const ecColors = ['#35C5F0', '#8B7CF6', '#F59E0B', '#EA8A3B', '#EC4899', '#F43F5E', '#10B981', '#F472B6', '#64748B', '#22C55E', '#0EA5E9', '#06B6D4', '#EF4444', '#A855F7', '#94A3B8'];
+db.event_categories = ecNames.map((n, i) => ({ id: uid(), workspace_id: WS, name: n, color: ecColors[i], sort_order: i }));
+const A = (o) => ({ id: uid(), workspace_id: WS, institution: '', owner_id: null, share_pct: 100, initial_amount: 0, principal: 0, current_value: 0, valued_on: isoDay(0), archived: false, memo: '', created_at: now(), ...o });
+db.liabilities = [{ id: uid(), workspace_id: WS, name: '버팀목 전세대출', type: '전세자금대출', lender: '우리은행', owner_id: null, original_amount: 150000000, remaining_principal: 148500000, rate: 2.5, rate_type: '고정', repay_method: '원리금균등', term_months: 120, start_on: '2026-09-01', matures_on: '2036-09-01', pay_day: 25, monthly_payment: null, memo: '', archived: false, created_at: now() }];
+db.assets = [
+  A({ name: '생활비 통장', type: '입출금통장', institution: '국민은행', owner_id: ME, current_value: 4200000 }),
+  A({ name: '청년도약계좌', type: '적금', institution: '신한은행', current_value: 3600000, monthly_payment: 700000, payment_day: 10, matures_on: '2028-06-10' }),
+  A({ name: 'ISA 계좌', type: 'ISA', institution: '미래에셋', owner_id: ME, current_value: 150000, principal: 0, valued_on: '2026-09-01' }),
+  A({ name: '금 10돈', type: '금', quantity: 10, unit: '돈', unit_price: 520000, principal: 4300000 }),
+  A({ name: '전세 보증금', type: '임차보증금', current_value: 300000000, matures_on: '2028-09-30', liability_id: null })
+];
+db.asset_holdings = [{ id: uid(), workspace_id: WS, asset_id: db.assets[2].id, name: 'KODEX 200', code: '069500', quantity: 50, avg_price: 34000, current_price: 37150, currency: 'KRW', fx_rate: 1, valued_on: '2026-09-01' },
+  { id: uid(), workspace_id: WS, asset_id: db.assets[2].id, name: 'Apple', code: 'AAPL', quantity: 5, avg_price: 190, current_price: 228, currency: 'USD', fx_rate: 1390, valued_on: isoDay(-2) }];
+db.loan_repayments = [];
+const cid = (k, n) => db.transaction_categories.find((c) => c.kind === k && c.name === n).id;
+const T = (o) => ({ id: uid(), workspace_id: WS, actor_id: null, category_id: null, from_asset_id: null, to_asset_id: null, liability_id: null, budget_item_id: null, refund_of: null, repayment_id: null, payment_method: '', memo: '', source: 'manual', created_at: now(), ...o });
+db.transactions = [
+  T({ type: 'income', title: '월급', amount: 3800000, occurred_on: `${ym0}-01`, category_id: cid('income', '월급'), actor_id: ME, to_asset_id: db.assets[0].id }),
+  T({ type: 'expense', title: '마트 장보기', amount: 86400, occurred_on: isoDay(0), category_id: cid('expense', '식비'), actor_id: ME, from_asset_id: db.assets[0].id, payment_method: '체크카드' }),
+  T({ type: 'expense', title: '관리비', amount: 182000, occurred_on: `${ym0}-02`, category_id: cid('expense', '관리비'), from_asset_id: db.assets[0].id }),
+  T({ type: 'saving', title: '청년도약계좌 납입', amount: 700000, occurred_on: `${ym0}-02`, from_asset_id: db.assets[0].id, to_asset_id: db.assets[1].id }),
+  T({ type: 'transfer', title: '생활비 옮기기', amount: 500000, occurred_on: `${ym0}-02`, from_asset_id: db.assets[0].id, to_asset_id: db.assets[2].id }),
+  T({ type: 'refund', title: '반품 환불', amount: 32000, occurred_on: `${ym0}-02`, category_id: cid('expense', '생활비'), to_asset_id: db.assets[0].id })
+];
+db.calendar_events = [
+  { id: uid(), workspace_id: WS, title: '입주 청소', starts_at: new Date(isoDay(2) + 'T00:00:00').toISOString(), ends_at: new Date(isoDay(2) + 'T00:00:00').toISOString(), all_day: true, category_id: db.event_categories[0].id, color: null, location: '새집', attendee: 'together', attendee_id: null, done: false, memo: '', link_kind: null, link_id: null },
+  { id: uid(), workspace_id: WS, title: '결혼 1주년', starts_at: new Date(isoDay(9) + 'T18:30:00').toISOString(), ends_at: new Date(isoDay(9) + 'T21:00:00').toISOString(), all_day: false, category_id: db.event_categories[5].id, color: null, location: '', attendee: 'together', attendee_id: null, done: false, memo: '', link_kind: null, link_id: null }
+];
 const listeners = new Set();
 const fire = () => listeners.forEach((f) => setTimeout(f, 50));
 
@@ -26,7 +64,12 @@ class Q {
   constructor(t) { this.t = t; this.f = []; this.o = []; this.op = 'select'; this.one = null; this.ret = false; }
   select() { if (this.op !== 'select') this.ret = true; return this; }
   eq(k, v) { this.f.push((r) => r[k] === v); return this; }
-  order(k) { this.o.push(k); return this; }
+  gte(k, v) { this.f.push((r) => String(r[k]) >= v); return this; }
+  lte(k, v) { this.f.push((r) => String(r[k]) <= v); return this; }
+  lt(k, v) { this.f.push((r) => String(r[k]) < v); return this; }
+  limit(n) { this.lim = n; return this; }
+  range(a, b) { this.rng = [a, b]; return this; }
+  order(k, o) { this.o.push([k, o?.ascending !== false]); return this; }
   maybeSingle() { this.one = 'maybe'; return this; }
   single() { this.one = 'one'; return this; }
   insert(v) { this.op = 'insert'; this.v = v; return this; }
@@ -35,15 +78,24 @@ class Q {
   delete() { this.op = 'delete'; return this; }
   then(res, rej) { return Promise.resolve().then(() => this.exec()).then(res, rej); }
   exec() {
-    const T = db[this.t]; const m = (r) => this.f.every((f) => f(r));
+    // 2차 SQL 실행 전 상태 흉내: 주소에 ?nophase2 를 붙이면 2차 표가 없는 것처럼 굴어요
+    if (typeof location !== 'undefined' && location.search.includes('nophase2') && ['assets','asset_holdings','liabilities','loan_repayments','transaction_categories','event_categories','transactions','calendar_events'].includes(this.t)) {
+      return { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public." + this.t + "'" } };
+    }
+    const T = db[this.t] || (db[this.t] = []); const m = (r) => this.f.every((f) => f(r));
     let rows;
     if (this.op === 'select') rows = T.filter(m);
     else if (this.op === 'insert') { const r = { id: uid(), created_at: now(), added_by: ME, ...this.v }; T.push(r); rows = [r]; fire(); }
     else if (this.op === 'upsert') { const k = 'workspace_id'; const e = T.find((r) => r[k] === this.v[k]); if (e) Object.assign(e, this.v); else T.push({ ...this.v }); rows = [this.v]; fire(); }
     else if (this.op === 'update') { rows = T.filter(m); rows.forEach((r) => Object.assign(r, this.v)); fire(); }
+    else if (this.op === 'delete' && this.t === 'assets' && db.transactions.some((t) => this.f.length && T.filter(m).some((a) => a.id === t.from_asset_id || a.id === t.to_asset_id))) {
+      return { data: null, error: { message: 'violates foreign key constraint' } };
+    }
     else { rows = T.filter(m); db[this.t] = T.filter((r) => !m(r)); fire(); }
     rows = rows.map((r) => ({ ...r }));
-    for (const k of this.o.slice().reverse()) rows.sort((a, b) => String(a[k] ?? '').localeCompare(String(b[k] ?? ''), undefined, { numeric: true }));
+    for (const [k, asc] of this.o.slice().reverse()) rows.sort((a, b) => (asc ? 1 : -1) * String(a[k] ?? '').localeCompare(String(b[k] ?? ''), undefined, { numeric: true }));
+    if (this.rng) rows = rows.slice(this.rng[0], this.rng[1] + 1);
+    if (this.lim) rows = rows.slice(0, this.lim);
     if (this.one) return { data: rows[0] ?? null, error: this.one === 'one' && !rows[0] ? { message: 'not found' } : null };
     return { data: rows, error: null };
   }
@@ -68,6 +120,38 @@ export const supabase = {
     if (name === 'delete_category') {
       if (db.budget_items.some((i) => i.category_id === a.p_category)) return { error: { message: '이 분야에 항목이 남아 있어요' } };
       db.budget_categories = db.budget_categories.filter((c) => c.id !== a.p_category); fire(); return { data: null, error: null };
+    }
+    if (name === 'save_transaction') {
+      const p = a.p; const bal = (id, d) => { const x = db.assets.find((y) => y.id === id); if (x) x.current_value = Number(x.current_value) + d; };
+      const unpost = (t) => { if (['expense', 'interest', 'transfer', 'saving', 'invest_buy', 'invest_sell'].includes(t.type)) bal(t.from_asset_id, Number(t.amount)); if (['income', 'refund', 'transfer', 'saving', 'invest_buy', 'invest_sell', 'valuation'].includes(t.type)) bal(t.to_asset_id, -Number(t.amount)); };
+      const post = (t) => { if (['expense', 'interest', 'transfer', 'saving', 'invest_buy', 'invest_sell'].includes(t.type)) bal(t.from_asset_id, -Number(t.amount)); if (['income', 'refund', 'transfer', 'saving', 'invest_buy', 'invest_sell', 'valuation'].includes(t.type)) bal(t.to_asset_id, Number(t.amount)); };
+      if (['transfer', 'saving', 'invest_buy', 'invest_sell'].includes(p.type) && (!p.from_asset_id || !p.to_asset_id)) return { error: { message: '출금 계좌와 입금 계좌를 모두 골라 주세요' } };
+      let t;
+      if (p.id) { t = db.transactions.find((x) => x.id === p.id); unpost(t); Object.assign(t, p); }
+      else { t = { id: uid(), workspace_id: WS, created_at: now(), repayment_id: null, ...p }; db.transactions.push(t); }
+      post(t);
+      if (p.budget_item_id) db.budget_items.find((i) => i.id === p.budget_item_id).status = 'purchased';
+      fire(); return { data: t.id, error: null };
+    }
+    if (name === 'delete_transaction') {
+      const t = db.transactions.find((x) => x.id === a.p_id);
+      if (['expense', 'interest', 'transfer', 'saving', 'invest_buy', 'invest_sell'].includes(t.type)) { const x = db.assets.find((y) => y.id === t.from_asset_id); if (x) x.current_value += Number(t.amount); }
+      if (['income', 'refund', 'transfer', 'saving', 'invest_buy', 'invest_sell', 'valuation'].includes(t.type)) { const x = db.assets.find((y) => y.id === t.to_asset_id); if (x) x.current_value -= Number(t.amount); }
+      db.transactions = db.transactions.filter((x) => x.id !== a.p_id); fire(); return { data: null, error: null };
+    }
+    if (name === 'record_loan_payment') {
+      const l = db.liabilities.find((x) => x.id === a.p_liability);
+      if (a.p_principal > l.remaining_principal) return { error: { message: '남은 원금보다 많이 갚을 수 없어요' } };
+      const r = { id: uid(), workspace_id: WS, liability_id: l.id, paid_on: a.p_paid_on, principal: a.p_principal, interest: a.p_interest, memo: a.p_memo, created_by: ME, created_at: now() };
+      db.loan_repayments.unshift(r); l.remaining_principal -= a.p_principal;
+      if (a.p_principal) db.transactions.push(T({ type: 'loan_principal', title: `${l.name} 원금 상환`, amount: a.p_principal, occurred_on: a.p_paid_on, liability_id: l.id, repayment_id: r.id, from_asset_id: a.p_from_asset }));
+      if (a.p_interest) db.transactions.push(T({ type: 'interest', title: `${l.name} 이자`, amount: a.p_interest, occurred_on: a.p_paid_on, liability_id: l.id, repayment_id: r.id, category_id: cid('expense', '대출 이자'), from_asset_id: a.p_from_asset }));
+      fire(); return { data: r.id, error: null };
+    }
+    if (name === 'delete_loan_payment') {
+      const r = db.loan_repayments.find((x) => x.id === a.p_id); const l = db.liabilities.find((x) => x.id === r.liability_id);
+      l.remaining_principal += Number(r.principal); db.loan_repayments = db.loan_repayments.filter((x) => x !== r);
+      db.transactions = db.transactions.filter((t) => t.repayment_id !== r.id); fire(); return { data: null, error: null };
     }
     if (name === 'restore_budget') return { data: { categories: a.p_data.categories.length, items: a.p_data.items.length }, error: null };
     return { data: null, error: null };

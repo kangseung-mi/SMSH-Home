@@ -245,7 +245,8 @@ function ItemForm({ item, onClose: close }) {
   const [f, setF] = useState(() => ({
     category_id: item.category_id || budget.categories[0]?.id || '',
     room: item.room || '집 전체', name: item.name || '', price: item.unit_price ? won(item.unit_price) : '',
-    quantity: item.quantity || 1, status: item.status || 'considering', memo: item.memo || '', link: item.link || '', linkErr: false
+    quantity: item.quantity || 1, status: item.status || 'considering', memo: item.memo || '', link: item.link || '', linkErr: false,
+    purchase_on: item.purchase_on || '', delivery_on: item.delivery_on || '', payment_due_on: item.payment_due_on || ''
   }));
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
@@ -258,7 +259,8 @@ function ItemForm({ item, onClose: close }) {
       await actions.saveItem({
         ...(isNew ? {} : { id: item.id }), category_id: f.category_id, room: f.room, name: f.name.trim(),
         unit_price: parseWon(f.price), quantity: Math.max(1, Math.min(999, parseInt(f.quantity, 10) || 1)),
-        status: f.status, memo: f.memo.trim(), link
+        status: f.status, memo: f.memo.trim(), link,
+        purchase_on: f.purchase_on || null, delivery_on: f.delivery_on || null, payment_due_on: f.payment_due_on || null
       });
       close();
     } catch { /* 토스트로 안내 */ }
@@ -308,6 +310,13 @@ function ItemForm({ item, onClose: close }) {
           </span>
           {f.linkErr && <small className="err-text">https:// 로 시작하는 주소를 넣어 주세요.</small>}
         </label>
+        <fieldset className="field span2"><legend>일정 (선택 · 캘린더에 자동으로 보여요)</legend>
+          <div className="date-row">
+            <label className="field">구매 예정일<input id="item-purchase-on" type="date" value={f.purchase_on} onChange={set('purchase_on')} /></label>
+            <label className="field">배송·설치일<input id="item-delivery-on" type="date" value={f.delivery_on} onChange={set('delivery_on')} /></label>
+            <label className="field">결제 예정일<input id="item-payment-on" type="date" value={f.payment_due_on} onChange={set('payment_due_on')} /></label>
+          </div>
+        </fieldset>
         <div className="form-actions span2">
           {!isNew && (confirmDel
             ? <span className="del-confirm"><button type="button" className="btn danger" onClick={() => actions.deleteItem(item).then(close).catch(() => {})}>정말 삭제</button><button type="button" className="text-btn" onClick={() => setConfirmDel(false)}>취소</button></span>

@@ -85,7 +85,8 @@ async function run(label, viewport) {
 
   // 준비 중 메뉴
   await page.locator(label === 'pc' ? '.sidebar >> text=캘린더' : '.bottombar >> text=일정').click();
-  check('캘린더는 2차 예정 안내', await page.isVisible('text=아직 준비 중이에요'));
+  await page.waitForSelector('.month-grid');
+  check('캘린더 메뉴가 열려요', await page.isVisible('.month-grid'));
 
   // 설정
   if (label === 'pc') await page.click('.sidebar >> text=설정'); else await page.click('.topbar a[aria-label="설정"]');

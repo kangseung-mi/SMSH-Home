@@ -20,7 +20,7 @@ const toTop = (smooth) => {
 };
 
 export default function Layout() {
-  const { workspace } = useApp();
+  const { workspace, fin } = useApp();
   const { pathname } = useLocation();
   // 다른 메뉴(또는 예산의 분야 탭)로 가면 새 화면을 맨 위부터 보여 줘요
   useEffect(() => { toTop(false); }, [pathname]);
@@ -48,7 +48,15 @@ export default function Layout() {
         </div>
       </header>
 
-      <main id="main" className="main"><Outlet /></main>
+      <main id="main" className="main">
+        {fin.needsSetup && (
+          <div className="setup-banner" role="alert">
+            <b>2차 기능(수입·지출, 자산, 캘린더)을 쓰려면 데이터베이스 설정이 한 번 더 필요해요.</b>
+            <span>Supabase › SQL Editor에서 저장소의 <code>supabase/migrations/20261128000002_phase2.sql</code> 내용을 붙여넣고 Run 한 뒤, 이 화면을 새로고침해 주세요. 예산 관리는 지금도 그대로 쓸 수 있어요.</span>
+          </div>
+        )}
+        <Outlet />
+      </main>
 
       <nav className="bottombar" aria-label="주 메뉴">
         {NAV.filter((n) => !n.desktopOnly).map((n) => (

@@ -111,5 +111,101 @@ await throws('다른 집 폴더에는 못 올려요', () => as(C, () => q(`inser
 ok('다른 집 사진은 안 보여요', (await as(C, () => q(`select * from storage.objects`))).length === 0);
 ok('배우자는 사진이 보여요', (await as(B, () => q(`select * from storage.objects`))).length === 1);
 
+
+// =====================================================================
+console.log('\n[2차] 기본 카테고리');
+const one = async (uid, sql, p) => (await as(uid, () => q(sql, p)))[0];
+ok('수입 카테고리 6개', (await one(A, `select count(*)::int n from transaction_categories where kind='income'`)).n === 6);
+ok('지출 카테고리 14개', (await one(A, `select count(*)::int n from transaction_categories where kind='expense'`)).n === 14);
+ok('일정 카테고리 15개', (await one(A, `select count(*)::int n from event_categories`)).n === 15);
+
+console.log('\n[2차] 자산·부채 등록');
+const asset = async (name, type, value, extra = {}) => (await one(A,
+  `insert into assets(workspace_id,name,type,current_value,owner_id) values ($1,$2,$3,$4,$5) returning id`, [wsA, name, type, value, extra.owner ?? null])).id;
+const bank = await asset('생활비 통장', '입출금통장', 5000000, { owner: A });
+const saving = await asset('청년 적금', '적금', 0);
+const isa = await asset('ISA', 'ISA', 0, { owner: B });
+const loan = (await one(A, `insert into liabilities(workspace_id,name,type,original_amount,remaining_principal,rate) values ($1,'전세자금대출','전세자금대출',100000000,100000000,3.5) returning id`, [wsA])).id;
+const val = async (id) => Number((await one(A, `select current_value v from assets where id=$1`, [id])).v);
+const pr = async (id) => Number((await one(A, `select principal v from assets where id=$1`, [id])).v);
+const rem = async () => Number((await one(A, `select remaining_principal v from liabilities where id=$1`, [loan])).v);
+const cat = async (kind, name) => (await one(A, `select id from transaction_categories where kind=$1 and name=$2`, [kind, name])).id;
+const save = (uid, p, ws = wsA) => as(uid, async () => (await q(`select public.save_transaction($1,$2) id`, [ws, JSON.stringify(p)]))[0].id);
+ok('배우자도 자산이 보여요', (await as(B, () => q('select id from assets'))).length === 3);
+ok('다른 집은 자산이 안 보여요', (await as(C, () => q('select id from assets'))).length === 0);
+
+console.log('\n[2차] 거래와 잔액');
+await save(A, { type: 'income', title: '11월 월급', amount: 3000000, category_id: await cat('income', '월급'), to_asset_id: bank, actor_id: A });
+ok('월급 들어오면 통장 +3,000,000 → 8,000,000', await val(bank) === 8000000);
+const lunch = await save(B, { type: 'expense', title: '점심', amount: 50000, category_id: await cat('expense', '식비'), from_asset_id: bank });
+ok('지출하면 통장 −50,000', await val(bank) === 7950000);
+await save(A, { type: 'transfer', title: '적금 옮기기', amount: 1000000, from_asset_id: bank, to_asset_id: saving });
+ok('이체: 통장 −1,000,000 · 적금 +1,000,000', await val(bank) === 6950000 && await val(saving) === 1000000);
+await save(A, { id: lunch, type: 'expense', title: '점심', amount: 70000, category_id: await cat('expense', '식비'), from_asset_id: bank });
+ok('지출을 70,000으로 고치면 잔액도 다시 계산 (6,930,000)', await val(bank) === 6930000);
+await as(A, () => q(`select public.delete_transaction($1)`, [lunch]));
+ok('지출을 지우면 잔액이 되돌아가요 (7,000,000)', await val(bank) === 7000000);
+await throws('수입에 지출 카테고리는 못 써요', async () => save(A, { type: 'income', title: 'x', amount: 1, category_id: await cat('expense', '식비') }), /카테고리/);
+await throws('이체는 출금·입금 계좌가 모두 필요해요', () => save(A, { type: 'transfer', title: 'x', amount: 1, from_asset_id: bank }), /모두/);
+await throws('같은 계좌끼리는 이체할 수 없어요', () => save(A, { type: 'transfer', title: 'x', amount: 1, from_asset_id: bank, to_asset_id: bank }), /같아요/);
+await throws('금액 0원은 저장할 수 없어요', () => save(A, { type: 'expense', title: 'x', amount: 0 }), /check/);
+
+console.log('\n[2차] 투자');
+await save(A, { type: 'invest_buy', title: 'ISA 입금', amount: 2000000, from_asset_id: bank, to_asset_id: isa });
+ok('투자 매수: 통장 −2,000,000, ISA 평가액·원금 +2,000,000', await val(bank) === 5000000 && await val(isa) === 2000000 && await pr(isa) === 2000000);
+const valTx = await save(A, { type: 'valuation', title: 'ISA 평가 상승', amount: 300000, to_asset_id: isa });
+ok('평가액 조정 +300,000은 원금을 바꾸지 않아요', await val(isa) === 2300000 && await pr(isa) === 2000000);
+await save(A, { type: 'invest_sell', title: 'ISA 일부 매도', amount: 1150000, from_asset_id: isa, to_asset_id: bank });
+ok(`투자 매도 1,150,000: 원금은 비율대로 1,000,000 감소 (남은 원금 ${await pr(isa)})`, await pr(isa) === 1000000 && await val(isa) === 1150000 && await val(bank) === 6150000);
+await as(A, () => q(`select public.delete_transaction($1)`, [valTx]));
+ok('평가액 조정을 지우면 평가액만 되돌아가요', await val(isa) === 850000);
+await throws('투자 계좌가 아닌 통장에는 종목을 못 넣어요', () => as(A, () => q(`insert into asset_holdings(workspace_id,asset_id,name) values ($1,$2,'삼성전자')`, [wsA, bank])), /투자 계좌/);
+await as(A, () => q(`insert into asset_holdings(workspace_id,asset_id,name,code,quantity,avg_price,current_price) values ($1,$2,'KODEX 200','069500',10,35000,36000)`, [wsA, isa]));
+ok('ISA에 종목을 넣을 수 있어요', (await as(B, () => q('select id from asset_holdings'))).length === 1);
+
+console.log('\n[2차] 대출');
+await save(A, { type: 'loan_draw', title: '대출 추가 실행', amount: 10000000, liability_id: loan, to_asset_id: bank });
+ok('대출 실행: 남은 원금 +10,000,000, 통장 +10,000,000', await rem() === 110000000 && await val(bank) === 16150000);
+const rep = await as(A, async () => (await q(`select public.record_loan_payment($1,'2026-11-25',500000,300000,$2,$3,'11월') id`, [loan, bank, A]))[0].id);
+ok('상환 기록: 원금 −500,000, 통장 −800,000', await rem() === 109500000 && await val(bank) === 15350000);
+const repTx = await as(A, () => q(`select type, amount from transactions where repayment_id=$1 order by type`, [rep]));
+ok('원금 상환과 이자 납부가 거래 2개로 나뉘어요', repTx.map(r => r.type).join() === 'interest,loan_principal');
+ok('이자는 대출 이자 카테고리로 들어가요', (await one(A, `select c.name from transactions t join transaction_categories c on c.id=t.category_id where t.repayment_id=$1 and t.type='interest'`, [rep])).name === '대출 이자');
+const repTxId = (await one(A, `select id from transactions where repayment_id=$1 limit 1`, [rep])).id;
+await throws('상환으로 만든 거래는 수입·지출에서 지울 수 없어요', () => as(A, () => q(`select public.delete_transaction($1)`, [repTxId])), /상환/);
+await throws('남은 원금보다 많이 갚을 수 없어요 (전부 취소)', () => as(A, () => q(`select public.record_loan_payment($1,'2026-11-26',999999999,0,$2)`, [loan, bank])), /원금/);
+ok('실패한 상환 뒤에도 잔액 그대로', await rem() === 109500000 && await val(bank) === 15350000 && (await one(A, `select count(*)::int n from loan_repayments`)).n === 1);
+await as(B, () => q(`select public.delete_loan_payment($1)`, [rep]));
+ok('상환 기록을 지우면 원금·통장·거래가 모두 되돌아가요', await rem() === 110000000 && await val(bank) === 16150000 && (await one(A, `select count(*)::int n from transactions where repayment_id is not null`)).n === 0);
+
+console.log('\n[2차] 예산 항목 연결 · 환불');
+const item = (await one(A, `select id from budget_items where name like '%냉장고%'`)).id;
+await as(A, () => q(`update budget_items set status='decided' where id=$1`, [item]));
+const pay = await save(A, { type: 'expense', title: '냉장고 결제', amount: 2560700, category_id: await cat('expense', '신혼집 구매'), from_asset_id: bank, budget_item_id: item });
+ok('예산 항목과 연결하면 그 항목이 구매 완료가 돼요', (await one(A, `select status from budget_items where id=$1`, [item])).status === 'purchased');
+await throws('같은 예산 항목에 결제를 두 번 연결할 수 없어요', () => save(A, { type: 'expense', title: '중복', amount: 1, budget_item_id: item }), /이미 연결/);
+await save(A, { type: 'refund', title: '냉장고 부분 환불', amount: 100000, refund_of: pay, to_asset_id: bank, category_id: await cat('expense', '신혼집 구매') });
+ok('환불은 통장으로 다시 들어와요', await val(bank) === 16150000 - 2560700 + 100000);
+
+console.log('\n[2차] 보안');
+await throws('거래 표에 직접 넣을 수 없어요 (함수로만)', () => as(A, () => q(`insert into transactions(workspace_id,type,title,amount) values ($1,'income','몰래',1)`, [wsA])), /row-level security|permission/);
+await throws('잔액 장부를 직접 고칠 수 없어요', () => as(A, () => q(`insert into transaction_entries(workspace_id,transaction_id,asset_id,value_delta) values ($1,$2,$3,1)`, [wsA, pay, bank])), /row-level security|permission/);
+ok('다른 집은 거래가 안 보여요', (await as(C, () => q('select id from transactions'))).length === 0);
+await throws('다른 집 공간에 거래를 넣을 수 없어요', () => save(C, { type: 'income', title: 'x', amount: 1 }), /권한/);
+const cBank = (await one(C, `insert into assets(workspace_id,name,type,current_value) values ($1,'C통장','입출금통장',100) returning id`, [wsC])).id;
+await throws('다른 집 자산으로 거래를 만들 수 없어요', () => save(A, { type: 'expense', title: 'x', amount: 1, from_asset_id: cBank }), /자산/);
+ok('그 시도로 다른 집 통장은 바뀌지 않아요', Number((await one(C, `select current_value v from assets where id=$1`, [cBank])).v) === 100);
+await throws('다른 집이 우리 거래를 지울 수 없어요', () => as(C, () => q(`select public.delete_transaction($1)`, [pay])), /찾을 수 없/);
+await throws('거래가 있는 자산은 삭제할 수 없어요', () => as(A, () => q(`delete from assets where id=$1`, [bank])), /foreign key|violates/);
+
+console.log('\n[2차] 공유 캘린더');
+const ecat = (await one(B, `select id from event_categories where name='가전·가구 배송'`)).id;
+await as(B, () => q(`insert into calendar_events(workspace_id,title,starts_at,ends_at,all_day,category_id) values ($1,'냉장고 배송','2026-12-05','2026-12-05',true,$2)`, [wsA, ecat]));
+ok('배우자가 등록한 일정이 나에게도 보여요', (await as(A, () => q('select title from calendar_events'))).map(r => r.title).join() === '냉장고 배송');
+ok('다른 집은 일정이 안 보여요', (await as(C, () => q('select id from calendar_events'))).length === 0);
+await throws('다른 집 일정 카테고리는 쓸 수 없어요', () => as(C, () => q(`insert into calendar_events(workspace_id,title,starts_at,ends_at,category_id) values ($1,'x',now(),now(),$2)`, [wsC, ecat])), /카테고리/);
+await throws('끝나는 시간이 시작보다 빠를 수 없어요', () => as(A, () => q(`insert into calendar_events(workspace_id,title,starts_at,ends_at) values ($1,'x','2026-12-05','2026-12-04')`, [wsA])), /check/);
+ok('캘린더 자동 표시 설정을 바꿀 수 있어요', (await as(B, () => q(`update workspaces set calendar_sync = calendar_sync || '{"loan":false}' where id=$1 returning calendar_sync`, [wsA])))[0].calendar_sync.loan === false);
+
 console.log(`\n결과: ${passed}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);

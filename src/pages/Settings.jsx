@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../lib/store.jsx';
 import { parseWon, won } from '../lib/format.js';
+import { supabase } from '../lib/supabase.js';
 
 function Section({ title, desc, children }) {
   return (
@@ -14,7 +15,7 @@ function Section({ title, desc, children }) {
 }
 
 export default function Settings() {
-  const { email, membership, workspace, members, userId, actions, budget, notify, fail } = useApp();
+  const { email, membership, workspace, members, userId, actions, budget, notify, fail, fin, wsId } = useApp();
   const [myName, setMyName] = useState(membership?.display_name || '');
   const [wsName, setWsName] = useState(workspace?.name || '');
   const [total, setTotal] = useState(budget.total ? won(budget.total) : '');
@@ -33,13 +34,32 @@ export default function Settings() {
     try { await navigator.clipboard.writeText(text); notify('복사했어요'); } catch { notify('복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요.', 'err'); }
   }
 
-  function exportBackup() {
+  async function exportBackup() {
     const catName = (id) => budget.categories.find((c) => c.id === id)?.name || '';
+    // 2차 데이터(자산·부채·거래·일정)도 함께 저장해요. 1,000건씩 끊어서 모두 가져와요.
+    const all = async (table, order) => {
+      const out = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from(table).select('*').eq('workspace_id', wsId).order(order).range(from, from + 999);
+        if (error) throw error;
+        out.push(...data);
+        if (data.length < 1000) return out;
+      }
+    };
+    let transactions, events;
+    try { [transactions, events] = await Promise.all([all('transactions', 'occurred_on'), all('calendar_events', 'starts_at')]); }
+    catch (e) { fail(e); return; }
     const data = {
       version: 1, app: '우리집', exported_at: new Date().toISOString(),
       budget: { total: budget.total },
       categories: budget.categories.map((c) => ({ name: c.name, sort_order: c.sort_order, budget_amount: c.budget_amount, discount_amount: c.discount_amount, discount_label: c.discount_label })),
-      items: budget.items.map((i) => ({ category: catName(i.category_id), room: i.room, name: i.name, unit_price: i.unit_price, quantity: i.quantity, status: i.status, memo: i.memo, link: i.link, created_at: i.created_at }))
+      items: budget.items.map((i) => ({ category: catName(i.category_id), room: i.room, name: i.name, unit_price: i.unit_price, quantity: i.quantity, status: i.status, memo: i.memo, link: i.link, created_at: i.created_at,
+        purchase_on: i.purchase_on || null, delivery_on: i.delivery_on || null, payment_due_on: i.payment_due_on || null })),
+      finance: {
+        note: '자산·부채·거래·일정 기록이에요. 지금 버전의 복원은 예산 부분만 되돌려요.',
+        assets: fin.assets, holdings: fin.holdings, liabilities: fin.liabilities, repayments: fin.repayments,
+        transaction_categories: fin.txCats, event_categories: fin.eventCats, transactions, calendar_events: events
+      }
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -108,7 +128,16 @@ export default function Settings() {
         </form>
       </Section>
 
-      <Section title="데이터 백업·복원" desc="예산 데이터를 파일로 저장하거나, 저장해 둔 파일로 되돌릴 수 있어요. 기존 ‘입주 가구 예산표’ 데이터도 함께 드린 migration-from-claude.json 파일로 가져올 수 있어요.">
+      <Section title="수입·지출 카테고리" desc="지운 카테고리를 쓰던 내역은 ‘미분류’로 바뀌어요.">
+        <TxCats kind="expense" title="지출" />
+        <TxCats kind="income" title="수입" />
+      </Section>
+
+      <Section title="일정 카테고리" desc="이름과 색을 바꿀 수 있어요. 지운 카테고리를 쓰던 일정은 ‘카테고리 없음’이 돼요.">
+        <EventCats />
+      </Section>
+
+      <Section title="데이터 백업·복원" desc="백업 파일에는 예산, 자산·부채, 수입·지출, 일정이 모두 들어가요. 지금은 복원할 때 예산 부분만 되돌릴 수 있어요(나머지 복원은 3차에서 추가돼요).">
         <div className="row-btns">
           <button type="button" className="btn ghost" onClick={exportBackup}>백업 파일 저장</button>
           <button type="button" className="btn ghost" onClick={() => fileRef.current.click()}>백업 파일로 복원</button>
@@ -156,6 +185,58 @@ function CatRow({ c, count }) {
       {confirm
         ? <span className="row-btns"><button type="button" className="text-btn danger" onClick={() => actions.deleteCategory(c.id).catch(() => setConfirm(false))}>삭제</button><button type="button" className="text-btn" onClick={() => setConfirm(false)}>취소</button></span>
         : <button type="button" className="text-btn" disabled={count > 0} title={count > 0 ? '항목이 있는 분야는 삭제할 수 없어요' : ''} onClick={() => setConfirm(true)}>삭제</button>}
+    </li>
+  );
+}
+
+function TxCats({ kind, title }) {
+  const { fin, actions } = useApp();
+  const [name, setName] = useState('');
+  const list = fin.txCats.filter((c) => c.kind === kind);
+  return (
+    <div className="tag-manager">
+      <h3>{title}</h3>
+      <ul className="tag-list">
+        {list.map((c) => <EditableTag key={c.id} c={c} table="transaction_categories" />)}
+      </ul>
+      <form className="inline-form" onSubmit={(e) => { e.preventDefault(); if (!name.trim()) return;
+        actions.saveRow('transaction_categories', { kind, name: name.trim().slice(0, 20), sort_order: list.length + 1 }, '카테고리를 추가했어요').then(() => setName('')).catch(() => {}); }}>
+        <label className="field">새 {title} 카테고리<input id={`new-${kind}-cat`} maxLength={20} value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === 'income' ? '예: 용돈' : '예: 반려동물'} /></label>
+        <button className="btn ghost">추가</button>
+      </form>
+    </div>
+  );
+}
+
+function EventCats() {
+  const { fin, actions } = useApp();
+  const [name, setName] = useState('');
+  return (
+    <div className="tag-manager">
+      <ul className="tag-list">{fin.eventCats.map((c) => <EditableTag key={c.id} c={c} table="event_categories" withColor />)}</ul>
+      <form className="inline-form" onSubmit={(e) => { e.preventDefault(); if (!name.trim()) return;
+        actions.saveRow('event_categories', { name: name.trim().slice(0, 20), color: '#94A3B8', sort_order: fin.eventCats.length + 1 }, '카테고리를 추가했어요').then(() => setName('')).catch(() => {}); }}>
+        <label className="field">새 일정 카테고리<input id="new-event-cat" maxLength={20} value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 병원" /></label>
+        <button className="btn ghost">추가</button>
+      </form>
+    </div>
+  );
+}
+
+// 이름을 바꾸면 칸에서 나갈 때 저장, × 를 두 번 누르면 삭제
+function EditableTag({ c, table, withColor }) {
+  const { actions } = useApp();
+  const [name, setName] = useState(c.name);
+  const [confirm, setConfirm] = useState(false);
+  const save = (patch) => actions.saveRow(table, { id: c.id, ...patch }).catch(() => setName(c.name));
+  return (
+    <li className="tag-edit">
+      {withColor && <input type="color" aria-label={`${c.name} 색`} value={c.color} onChange={(e) => save({ color: e.target.value.toUpperCase() })} />}
+      <input aria-label="카테고리 이름" maxLength={20} value={name} onChange={(e) => setName(e.target.value)}
+        onBlur={() => { if (name.trim() && name.trim() !== c.name) save({ name: name.trim() }); else setName(c.name); }} />
+      {confirm
+        ? <button type="button" className="text-btn danger" onClick={() => actions.deleteRow(table, c.id, '카테고리를 지웠어요').catch(() => setConfirm(false))}>삭제</button>
+        : <button type="button" className="text-btn" aria-label={`${c.name} 삭제`} onClick={() => setConfirm(true)}>×</button>}
     </li>
   );
 }
