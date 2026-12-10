@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../lib/store.jsx';
-import { summarize } from '../lib/calc.js';
+import { projectSummary, dday } from './Projects.jsx';
 import { netWorth, monthSummary, monthEnd, ym as toYm } from '../lib/finance.js';
 import { autoEvents } from '../lib/autoEvents.js';
 import { monthOverMonth, snapshotSeries, goalProgress } from '../lib/analytics.js';
@@ -17,7 +17,13 @@ const addDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.get
 
 export default function Home() {
   const { budget, fin, memberName, userId, members, workspace } = useApp();
-  const s = useMemo(() => summarize(budget.items, budget.categories, budget.total), [budget]);
+  // 진행 중인 예산 프로젝트 (첫 번째가 대표: 분야별 소진율 카드에 보여요)
+  // 진행 중인 프로젝트 전부, 목표일이 가까운 순서 (목표일 없는 건 뒤로, 그다음 만든 순서)
+  const projects = useMemo(() => budget.projects.filter((p) => !p.archived)
+    .slice().sort((a, b) => (a.target_date ? 0 : 1) - (b.target_date ? 0 : 1) || String(a.target_date || '').localeCompare(String(b.target_date || '')) || (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .map((p) => ({ p, ...projectSummary(budget, p) })), [budget]);
+  const main = projects[0];
+  const s = main?.s;
   const nw = useMemo(() => netWorth(fin.assets, fin.holdings, fin.liabilities), [fin]);
   const ym = toYm(new Date());
   const tx = useTransactions(`${ym}-01`, monthEnd(ym));
@@ -34,7 +40,6 @@ export default function Home() {
   const mom = useMemo(() => monthOverMonth(fin.snapshots), [fin.snapshots]);
   const trend = useMemo(() => snapshotSeries(fin.snapshots, { period: '1y' }), [fin.snapshots]);
   const goals = useMemo(() => fin.goals.filter((g) => !g.archived).map((g) => ({ g, p: goalProgress(g, fin.allocations, fin.assets, fin.holdings) })), [fin]);
-  const base = Math.max(s.budget, s.net) || 1;
   const partner = members.find((x) => x.user_id !== userId);
 
   return (
@@ -76,31 +81,38 @@ export default function Home() {
         </Link>
 
         <Link to="/budget" className="card wide">
-          <div className="card-head"><h2>신혼집 예산</h2><Icon name="chevron" size={18} /></div>
-          {!budget.loaded ? <p className="muted">불러오는 중…</p> : <>
-            <div className="big"><Money value={s.net} /> <span className="muted small">/ <Money value={s.budget} /></span></div>
-            <Bar label={`예산 ${won(s.budget)}원 중 ${pct(s.rate)} 사용 예정`} parts={[{ pct: (s.purchased / base) * 100, color: 'var(--accent)' }, { pct: ((s.net - s.purchased) / base) * 100, color: 'var(--accent-mid)' }]} />
-            <dl className="kv">
-              <div><dt>구매 완료</dt><dd><Money value={s.purchased} /></dd></div>
-              <div><dt>남은 예산</dt><dd><Money value={Math.abs(s.remaining)} sign={s.remaining < 0 ? '-' : ''} className={s.remaining < 0 ? 'over' : ''} /></dd></div>
-              <div><dt>할인</dt><dd><Money value={s.discount} sign={s.discount ? '−' : ''} /></dd></div>
-            </dl>
-          </>}
+          <div className="card-head"><h2>예산 프로젝트</h2><Icon name="chevron" size={18} /></div>
+          {!budget.loaded ? <p className="muted">불러오는 중…</p> : !projects.length ? <p className="muted small">진행 중인 프로젝트가 없어요. 예산 관리에서 이사·결혼 준비 같은 프로젝트를 만들어 보세요.</p> : (
+            <ul className="proj-rows">
+              {projects.map(({ p, s: ps }) => {
+                const b = Math.max(ps.budget, ps.net) || 1;
+                return (
+                  <li key={p.id}>
+                    <div className="rate-top"><b>{p.name}{p.target_date && <em className="tag">{dday(p.target_date)}</em>}</b><span className="remain">{ps.budget > 0 || ps.net > 0 ? <>{ps.remaining < 0 ? '초과 ' : '남은 '}<Money value={Math.abs(ps.remaining)} className={ps.remaining < 0 ? 'over' : 'accent'} /></> : <span className="muted small">예산 미정</span>}</span></div>
+                    <Bar label={`${p.name} 예산 ${won(ps.budget)}원 중 ${pct(ps.rate)} 사용 예정`} parts={[{ pct: (ps.purchased / b) * 100, color: 'var(--accent)' }, { pct: ((ps.net - ps.purchased) / b) * 100, color: ps.over ? 'var(--danger)' : 'var(--accent-mid)' }]} />
+                    <span className="muted small">예상 <Money value={ps.net} /> / 예산 <Money value={ps.budget} /> · 구매 완료 <Money value={ps.purchased} />{ps.discount > 0 && <> · 할인 <Money value={ps.discount} sign="−" /></>}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </Link>
 
-        <Link to="/budget" className="card">
-          <div className="card-head"><h2>분야별 예산 소진율</h2><Icon name="chevron" size={18} /></div>
+        {main && <Link to={`/budget/p/${main.p.id}`} className="card">
+          <div className="card-head"><h2>{main.p.name} 분야별 소진율</h2><Icon name="chevron" size={18} /></div>
           <ul className="rates">
             {s.byCat.map((c) => (
               <li key={c.category.id}>
-                <div className="rate-top"><span>{c.category.name}</span>{c.budget != null ? <span className="num">{pct(c.rate)}</span> : <Money value={c.net} />}</div>
+                <div className="rate-top"><span>{c.category.name}</span>{c.budget != null
+                  ? <span>{c.budget - c.net < 0 ? '초과 ' : '남은 '}<Money value={Math.abs(c.budget - c.net)} className={c.budget - c.net < 0 ? 'over' : ''} /> <span className="muted small num">{pct(c.rate)}</span></span>
+                  : <span><Money value={c.net} /> <span className="muted small">분야 예산 미정</span></span>}</div>
                 {c.budget != null
                   ? <Bar label={`${c.category.name} ${pct(c.rate)}`} parts={[{ pct: c.rate * 100, color: c.rate > 1 ? 'var(--danger)' : 'var(--accent)' }]} />
                   : <Bar label={`${c.category.name} 전체의 ${pct(s.net ? c.net / s.net : 0)}`} parts={[{ pct: s.net ? (c.net / s.net) * 100 : 0, color: 'var(--accent-mid)' }]} />}
               </li>
             ))}
           </ul>
-        </Link>
+        </Link>}
 
         <Link to="/assets" className="card">
           <div className="card-head"><h2>자산 구성 비율</h2><Icon name="chevron" size={18} /></div>

@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 const URL = process.env.APP_URL || 'http://localhost:5199';
 const out = process.argv[2] || '.';
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' }).catch(() => chromium.launch());
+const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' }).catch(() => chromium.launch()).catch(() => chromium.launch({ channel: 'chrome' }));
 const errors = []; let bad = 0;
 const check = (name, cond) => { console.log(cond ? '  ✓' : '  ✗', name); if (!cond) bad++; };
 const noHScroll = (p) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
@@ -74,7 +74,9 @@ async function run(label, viewport) {
   await page.screenshot({ path: `${out}/p3-${label}-goals.png`, fullPage: true });
 
   // 설정: 예산 변경 이력
-  await page.goto(URL + '/settings'); await page.waitForSelector('.settings');
+  await page.goto(URL + '/budget'); await page.click('.project-card:has-text("신혼집")'); await page.waitForSelector('.groups');
+  await page.click('button:has-text("프로젝트 설정")');
+  check('프로젝트 설정: 분야 4개가 관리 목록에 보여요', (await page.locator('.cat-row').count()) === 4);
   await page.click('text=예산 변경 이력 보기');
   check('예산 변경 이력 (26,000,000 → 29,000,000)', (await page.textContent('.adj-list')).includes('26,000,000 → 29,000,000'));
   await ctx.close();

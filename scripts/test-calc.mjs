@@ -1,5 +1,6 @@
 // 예산 계산 테스트: npm run test:calc
-import { summarize } from '../src/lib/calc.js';
+import { summarize, projectScope } from '../src/lib/calc.js';
+import { notifText, notifLink, whenText, shareText, checklistText } from '../src/lib/notifText.js';
 import { autoEvents } from '../src/lib/autoEvents.js';
 import { buildSnapshot, needsAutoSnapshot, snapshotSeries, monthOverMonth, cashflowSeries, goalProgress, overAllocated } from '../src/lib/analytics.js';
 import { monthEnd, assetValue, netWorth, monthSummary, loanSchedule, holdingValue, isStale, expenseByCategory } from '../src/lib/finance.js';
@@ -154,5 +155,32 @@ eq('목표일까지 매달 필요한 금액 (13개월 → 461,539)', gp.needMont
 eq('목표 금액은 총자산에 더하지 않아요 (총자산 그대로)', netWorth(assets, holdings, liabs).totalAssets, nw.totalAssets);
 eq('같은 자산을 자산보다 많이 잡으면 알려 줘요', overAllocated([{ goal_id: 'g1', asset_id: 'bank', amount: 4000000 }, { goal_id: 'g2', asset_id: 'bank', amount: 2000000 }], assets, holdings).length, 1);
 eq('넘치지 않으면 경고 없음', overAllocated(alloc, assets, holdings).length, 0);
+
+console.log('\n[4차] 프로젝트 · 알림 문구');
+{
+  const b = { categories: [{ id: 'c1', project_id: 'home' }, { id: 'c2', project_id: 'move' }], items: [{ id: 'i1', category_id: 'c1' }, { id: 'i2', category_id: 'c2' }, { id: 'i3', category_id: 'c2' }] };
+  const sc = projectScope(b, 'move');
+  eq('프로젝트 범위: 이사 분야 1개', sc.categories.length, 1);
+  eq('프로젝트 범위: 이사 항목 2개 (분야를 따라가요)', sc.items.map((i) => i.id).join(), 'i2,i3');
+  process.env.TZ = 'Asia/Seoul';
+  const names = { A: '승미', B: '현수' };
+  const nameOf = (id) => names[id] || '';
+  // 종일 일정은 한국 시간 자정으로 저장돼요 (UTC 전날 15시)
+  const allDay = { title: '냉장고 배송', starts_at: '2026-12-23T15:00:00Z', ends_at: '2026-12-23T15:00:00Z', all_day: true, attendee: 'together', attendee_id: null, location: '새집', checklist: [{ text: '공간 비우기', done: true }, { text: '콘센트', done: false }] };
+  eq('종일 일정 날짜는 받는 사람 시간대로', whenText(allDay), '12월 24일 (목)');
+  eq('시간 일정', whenText({ starts_at: '2026-12-20T05:00:00Z', ends_at: '2026-12-20T06:30:00Z', all_day: false }), '12월 20일 (일) 14:00–15:30');
+  eq('여러 날 일정', whenText({ ...allDay, ends_at: '2026-12-25T15:00:00Z' }), '12월 24일 (목) – 12월 26일 (토)');
+  eq('체크리스트 진행률', checklistText(allDay.checklist), '체크리스트 1/2');
+  const t1 = notifText({ kind: 'event_created', actor_id: 'B', payload: { ...allDay, attendee: 'owner', attendee_id: 'B', checklist: [] } }, nameOf);
+  eq('추가 알림 제목', t1.title, '현수님이 일정을 추가했어요');
+  eq('추가 알림 내용: 개인 일정 표시', t1.body, '냉장고 배송 · 12월 24일 (목) · 새집 · 현수 개인 일정');
+  const t2 = notifText({ kind: 'event_shared', actor_id: 'A', message: '오후에 온대', payload: allDay }, nameOf);
+  eq('공유 알림 제목', t2.title, '승미님이 일정을 공유했어요');
+  eq('공유 알림 내용: 한마디 + 체크리스트', t2.body, '“오후에 온대” 냉장고 배송 · 12월 24일 (목) · 새집 · 함께 · 체크리스트 1/2');
+  eq('모르는 사람은 "배우자"로', notifText({ kind: 'event_created', actor_id: 'X', payload: allDay }, nameOf).title, '배우자님이 일정을 추가했어요');
+  eq('알림을 누르면 그 날짜·일정으로', notifLink({ event_id: 'e1', payload: allDay }), '/calendar?date=2026-12-24&event=e1');
+  eq('일정이 지워졌으면 날짜만', notifLink({ event_id: null, payload: allDay }), '/calendar?date=2026-12-24');
+  eq('다른 앱으로 보낼 글', shareText(allDay, nameOf, allDay.checklist, ''), '📅 냉장고 배송\n12월 24일 (목)\n📍 새집\n☑ 공간 비우기\n☐ 콘센트');
+}
 console.log(bad ? `\n${bad}개 실패` : '\n계산 테스트 모두 통과');
 process.exit(bad ? 1 : 0);

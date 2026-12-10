@@ -1,11 +1,12 @@
-// 예산 관리: 전체 + 분야별(가구·가전·생활용품·시공 …) 하위 메뉴
+// 예산 관리 (프로젝트 하나): 전체 + 분야별(가구·가전·생활용품·시공 …) 하위 메뉴
 // - 전체 탭: 분야 요약 카드 → 목록(한 번만) → 정가·할인·최종 합계
 // - 줄을 누르면 수정 창이 열려요 (사진·구매처·삭제는 수정 창 안에)
 // - 보기 방식: 공간별 / 상태별
 import { useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useParams, Navigate } from 'react-router-dom';
 import { useApp } from '../lib/store.jsx';
-import { summarize, amount, sum } from '../lib/calc.js';
+import { summarize, amount, sum, projectScope } from '../lib/calc.js';
+import { ProjectSheet } from './Projects.jsx';
 import { ROOMS, STATUS, parseWon, won, iga } from '../lib/format.js';
 import { Icon, Money, Sheet, Bar, pct } from '../components/ui.jsx';
 
@@ -13,19 +14,33 @@ const ORDER = { considering: 0, decided: 1, purchased: 2 };
 const GROUP_KEY = 'woorijip.budgetGroup';
 const readGroup = () => { try { return localStorage.getItem(GROUP_KEY) === 'status' ? 'status' : 'room'; } catch { return 'room'; } };
 
-export default function Budget() {
+// 예전 주소(/budget/분야id)로 들어오면 그 분야의 프로젝트로 보내요
+export function LegacyBudgetRedirect() {
   const { budget } = useApp();
   const { catId } = useParams();
+  if (!budget.loaded) return <div className="page"><p className="empty">예산을 불러오는 중이에요…</p></div>;
+  const c = budget.categories.find((x) => x.id === catId);
+  return <Navigate to={c ? `/budget/p/${c.project_id}/${c.id}` : '/budget'} replace />;
+}
+
+export default function Budget() {
+  const { budget } = useApp();
+  const { projectId, catId } = useParams();
   const [room, setRoom] = useState('전체');
   const [group, setGroupState] = useState(readGroup);
   const [editing, setEditing] = useState(null); // null | {} (새 항목) | item
-  const { categories, items, total } = budget;
+  const [settings, setSettings] = useState(false);
+  const project = budget.projects.find((p) => p.id === projectId);
+  const { categories, items } = useMemo(() => projectScope(budget, projectId), [budget, projectId]);
+  const total = project?.total_budget;
   const s = useMemo(() => summarize(items, categories, total), [items, categories, total]);
   const setGroup = (g) => { setGroupState(g); try { localStorage.setItem(GROUP_KEY, g); } catch { /* 괜찮아요 */ } };
 
   if (!budget.loaded) return <div className="page"><p className="empty">예산을 불러오는 중이에요…</p></div>;
+  if (!project) return <Navigate to="/budget" replace />;
+  const base = `/budget/p/${project.id}`;
   const cat = catId ? categories.find((c) => c.id === catId) : null;
-  if (catId && !cat) return <Navigate to="/budget" replace />;
+  if (catId && !cat) return <Navigate to={base} replace />;
 
   const scope = items.filter((i) => !cat || i.category_id === cat.id);
   const roomsUsed = ROOMS.filter((r) => scope.some((i) => i.room === r));
@@ -34,13 +49,18 @@ export default function Budget() {
 
   return (
     <div className="page budget">
+      <div className="project-head">
+        <Link to="/budget" className="back-link"><span className="chev-l"><Icon name="chevron" size={18} /></span>전체 프로젝트</Link>
+        <h2 className="page-title">{project.name}{project.archived && <em className="tag">보관함</em>}</h2>
+        <button type="button" className="btn ghost small-btn" onClick={() => setSettings(true)}><Icon name="settings" size={16} />프로젝트 설정</button>
+      </div>
       <nav className="subnav" aria-label="예산 분야">
-        <NavLink to="/budget" end>전체 <small>{items.length}</small></NavLink>
-        {categories.map((c) => <NavLink key={c.id} to={`/budget/${c.id}`}>{c.name} <small>{items.filter((i) => i.category_id === c.id).length}</small></NavLink>)}
+        <NavLink to={base} end>전체 <small>{items.length}</small></NavLink>
+        {categories.map((c) => <NavLink key={c.id} to={`${base}/${c.id}`}>{c.name} <small>{items.filter((i) => i.category_id === c.id).length}</small></NavLink>)}
       </nav>
 
-      {cat ? <CatSummary c={cs} /> : <Summary s={s} />}
-      {!cat && items.length > 0 && <CatCards s={s} />}
+      {cat ? <CatSummary c={cs} onSettings={() => setSettings(true)} /> : <Summary s={s} />}
+      {!cat && items.length > 0 && <CatCards s={s} base={base} />}
       {cat && <DiscountControl cat={cat} cs={cs} />}
 
       <div className="toolbar">
@@ -61,17 +81,18 @@ export default function Budget() {
       {!items.length ? (
         <div className="empty">
           아직 적은 항목이 없어요.<br />
-          <b>항목 추가</b>로 첫 가구·가전을 등록하거나, 설정 › 데이터 백업·복원에서 기존 데이터를 가져오세요.
+          <b>항목 추가</b>로 첫 항목을 등록하거나, 설정 › 데이터 백업·복원에서 기존 데이터를 가져오세요.
         </div>
       ) : !shown.length ? (
         <p className="empty">{room === '전체' ? '' : `${room}에 `}{cat ? `등록한 ${cat.name}${iga(cat.name)}` : '등록한 항목이'} 없어요.</p>
       ) : (
-        <ItemList list={shown} group={group} showCat={!cat} onEdit={setEditing} />
+        <ItemList list={shown} group={group} showCat={!cat} onEdit={setEditing} categories={categories} />
       )}
 
       {shown.length > 0 && <Totals s={s} cat={cat} shown={shown} room={room} />}
 
-      <ItemSheet item={editing} onClose={() => setEditing(null)} />
+      <ItemSheet item={editing} onClose={() => setEditing(null)} categories={categories} />
+      {settings && <ProjectSheet project={project} onClose={() => setSettings(false)} />}
     </div>
   );
 }
@@ -94,26 +115,34 @@ function Summary({ s }) {
   );
 }
 
-function CatSummary({ c }) {
+function CatSummary({ c, onSettings }) {
   return (
     <section className="summary" aria-label={`${c.category.name} 요약`}>
       <div className="stats">
         <Stat label="정가 합계"><Money value={c.gross} /></Stat>
         <Stat label="할인 적용 합계"><Money value={c.net} /></Stat>
         <Stat label="구매 완료"><Money value={c.purchased} /></Stat>
-        <Stat label={c.budget != null ? '분야 예산 소진율' : '분야 예산'}>{c.budget != null ? <span className="num">{pct(c.rate)}</span> : <Link to="/settings" className="small">설정에서 정하기</Link>}</Stat>
+        {c.budget != null ? (() => {
+          const left = c.budget - c.net;
+          return (
+            <Stat label={left < 0 ? '분야 예산 초과' : '분야 남은 예산'}>
+              <Money value={Math.abs(left)} sign={left < 0 ? '-' : ''} className={left < 0 ? 'over' : 'accent'} />
+              <small className="stat-sub">예산 <Money value={c.budget} /> 중 {pct(c.rate)} 사용 예정</small>
+            </Stat>
+          );
+        })() : <Stat label="분야 남은 예산"><button type="button" className="link small" onClick={onSettings}>분야 예산을 정하면 보여요</button></Stat>}
       </div>
-      {c.budget != null && <Bar label={`분야 예산 대비 ${pct(c.rate)}`} parts={[{ pct: (c.purchased / c.budget) * 100, color: 'var(--accent)' }, { pct: ((c.net - c.purchased) / c.budget) * 100, color: 'var(--accent-mid)' }]} />}
+      {c.budget != null && <Bar label={`분야 예산 ${won(c.budget)}원 중 ${pct(c.rate)} 사용 예정`} parts={[{ pct: (c.purchased / c.budget) * 100, color: 'var(--accent)' }, { pct: ((c.net - c.purchased) / c.budget) * 100, color: c.net > c.budget ? 'var(--danger)' : 'var(--accent-mid)' }]} />}
     </section>
   );
 }
 
 // 전체 탭: 분야별 요약 카드. 누르면 그 분야 탭으로 가요.
-function CatCards({ s }) {
+function CatCards({ s, base }) {
   return (
     <div className="cat-cards">
       {s.byCat.map((c) => (
-        <Link key={c.category.id} to={`/budget/${c.category.id}`} className={`cat-card ${c.count ? '' : 'empty-cat'}`}>
+        <Link key={c.category.id} to={`${base}/${c.category.id}`} className={`cat-card ${c.count ? '' : 'empty-cat'}`}>
           <span className="cc-name">{c.category.name} <small>{c.count}개</small></span>
           <Money value={c.net} className="cc-amt" />
           {c.discount > 0 && <span className="cc-disc">할인 −{won(c.discount)}원 반영</span>}
@@ -167,7 +196,7 @@ function DiscountControl({ cat, cs }) {
   );
 }
 
-function ItemList({ list, group, showCat, onEdit }) {
+function ItemList({ list, group, showCat, onEdit, categories }) {
   const byOrder = (a, b) => ORDER[a.status] - ORDER[b.status] || a.created_at.localeCompare(b.created_at);
   const groups = group === 'status'
     ? Object.keys(STATUS).map((k) => ({ key: k, title: STATUS[k].label, rows: list.filter((i) => i.status === k).sort((a, b) => ROOMS.indexOf(a.room) - ROOMS.indexOf(b.room) || byOrder(a, b)) }))
@@ -177,16 +206,16 @@ function ItemList({ list, group, showCat, onEdit }) {
       {groups.filter((g) => g.rows.length).map((g) => (
         <section key={g.key} className="room" aria-label={g.title}>
           <div className="room-head"><h3>{g.title} <small>{g.rows.length}</small></h3><Money value={sum(g.rows)} /></div>
-          {g.rows.map((it) => <Row key={it.id} item={it} onEdit={() => onEdit(it)} showCat={showCat} showRoom={group === 'status'} />)}
+          {g.rows.map((it) => <Row key={it.id} item={it} onEdit={() => onEdit(it)} showCat={showCat} showRoom={group === 'status'} categories={categories} />)}
         </section>
       ))}
     </div>
   );
 }
 
-function Row({ item, onEdit, showCat, showRoom }) {
-  const { actions, thumbs, budget } = useApp();
-  const cat = budget.categories.find((c) => c.id === item.category_id);
+function Row({ item, onEdit, showCat, showRoom, categories }) {
+  const { actions, thumbs } = useApp();
+  const cat = categories.find((c) => c.id === item.category_id);
   const st = STATUS[item.status];
   const meta = [showCat && cat?.name, showRoom && item.room, item.quantity > 1 && `${item.quantity}개`].filter(Boolean).join(' · ');
   const thumb = item.thumb_path && thumbs[item.thumb_path];
@@ -229,12 +258,12 @@ function Totals({ s, cat, shown, room }) {
   );
 }
 
-function ItemSheet({ item, onClose }) {
+function ItemSheet({ item, onClose, categories }) {
   if (!item) return null;
-  return <ItemForm key={item.id || 'new'} item={item} onClose={onClose} />;
+  return <ItemForm key={item.id || 'new'} item={item} onClose={onClose} categories={categories} />;
 }
 
-function ItemForm({ item, onClose: close }) {
+function ItemForm({ item, onClose: close, categories }) {
   const { actions, budget, thumbs, memberName, notify } = useApp();
   const isNew = !item.id;
   const live = isNew ? item : budget.items.find((x) => x.id === item.id) || item; // 사진 바꾸면 바로 반영
@@ -243,7 +272,7 @@ function ItemForm({ item, onClose: close }) {
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef();
   const [f, setF] = useState(() => ({
-    category_id: item.category_id || budget.categories[0]?.id || '',
+    category_id: item.category_id || categories[0]?.id || '',
     room: item.room || '집 전체', name: item.name || '', price: item.unit_price ? won(item.unit_price) : '',
     quantity: item.quantity || 1, status: item.status || 'considering', memo: item.memo || '', link: item.link || '', linkErr: false,
     purchase_on: item.purchase_on || '', delivery_on: item.delivery_on || '', payment_due_on: item.payment_due_on || ''
@@ -292,7 +321,7 @@ function ItemForm({ item, onClose: close }) {
           </div>
         )}
         <label className="field span2">이름<input id="item-name" required maxLength={200} value={f.name} onChange={set('name')} placeholder="예: 3인용 패브릭 소파, 거실 도배" /></label>
-        <label className="field">분야<select id="item-cat" value={f.category_id} onChange={set('category_id')}>{budget.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label className="field">분야<select id="item-cat" value={f.category_id} onChange={set('category_id')}>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         <label className="field">공간<select id="item-room" value={f.room} onChange={set('room')}>{ROOMS.map((r) => <option key={r}>{r}</option>)}</select></label>
         <label className="field">가격 (1개, 원)<input id="item-price" inputMode="numeric" required className="num" value={f.price} placeholder="590,000"
           onChange={(e) => { const v = parseWon(e.target.value); setF({ ...f, price: v ? won(v) : '' }); }} /></label>

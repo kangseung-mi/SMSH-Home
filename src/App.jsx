@@ -5,7 +5,8 @@ import { AppProvider, useApp } from './lib/store.jsx';
 import Layout from './components/Layout.jsx';
 import { Login, NewPassword, Onboarding, NotConfigured } from './pages/Auth.jsx';
 import Home from './pages/Home.jsx';
-import Budget from './pages/Budget.jsx';
+import Budget, { LegacyBudgetRedirect } from './pages/Budget.jsx';
+import Projects from './pages/Projects.jsx';
 import Settings from './pages/Settings.jsx';
 import Cashflow from './pages/Cashflow.jsx';
 import Assets from './pages/Assets.jsx';
@@ -21,8 +22,10 @@ function Gate() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Home />} />
-        <Route path="budget" element={<Budget />} />
-        <Route path="budget/:catId" element={<Budget />} />
+        <Route path="budget" element={<Projects />} />
+        <Route path="budget/p/:projectId" element={<Budget />} />
+        <Route path="budget/p/:projectId/:catId" element={<Budget />} />
+        <Route path="budget/:catId" element={<LegacyBudgetRedirect />} />
         <Route path="cashflow" element={<Cashflow />} />
         <Route path="assets" element={<Assets />} />
         <Route path="calendar" element={<Calendar />} />

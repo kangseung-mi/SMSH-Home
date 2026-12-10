@@ -183,6 +183,8 @@ function TxForm({ tx, onClose }) {
   const fromLabel = { expense: '출금 계좌·결제수단', interest: '출금 계좌', loan_principal: '출금 계좌' }[f.type] || '출금 계좌';
   const toLabel = { income: '입금 계좌', refund: '환불받은 계좌', valuation: '평가액을 바꿀 자산', loan_draw: '대출금이 들어온 계좌' }[f.type] || '입금 계좌';
   const freeItems = budget.items.filter((i) => i.id === f.budget_item_id || i.status !== 'purchased');
+  // 프로젝트가 둘 이상이면 어느 프로젝트 항목인지 앞에 붙여요
+  const projOf = (i) => { if (budget.projects.length < 2) return ''; const c = budget.categories.find((x) => x.id === i.category_id); return budget.projects.find((p) => p.id === c?.project_id)?.name || ''; };
 
   async function submit(e) {
     e.preventDefault();
@@ -256,7 +258,7 @@ function TxForm({ tx, onClose }) {
               <label className="field span2">신혼집 예산 항목 연결 <small className="muted">(선택 · 연결하면 그 항목이 구매 완료가 돼요)</small>
                 <select id="tx-item" value={f.budget_item_id} onChange={set('budget_item_id')}>
                   <option value="">연결 안 함</option>
-                  {freeItems.map((i) => <option key={i.id} value={i.id}>{i.name.slice(0, 40)} · {won(i.unit_price * i.quantity)}원</option>)}
+                  {freeItems.map((i) => <option key={i.id} value={i.id}>{projOf(i) ? `[${projOf(i)}] ` : ''}{i.name.slice(0, 40)} · {won(i.unit_price * i.quantity)}원</option>)}
                 </select></label>
             )}
             {['transfer', 'saving', 'invest_buy', 'invest_sell', 'loan_draw', 'loan_principal', 'valuation'].includes(f.type) && (
