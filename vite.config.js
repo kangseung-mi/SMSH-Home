@@ -38,6 +38,7 @@ export default defineConfig(({ mode }) => ({
       },
       workbox: {
         navigateFallback: '/index.html',
+        importScripts: ['sw-alerts.js'],   // 알림을 누르면 그 일정으로 가요
         // Supabase 데이터는 저장해 두지 않아요(항상 최신으로). 앱 화면 파일만 저장해요.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}']
       }

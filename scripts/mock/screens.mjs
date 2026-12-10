@@ -29,6 +29,9 @@ async function run(label, viewport) {
 
   // 예산 관리
   await page.locator(label === 'pc' ? '.sidebar >> text=예산 관리' : '.bottombar >> text=예산').click();
+  await page.waitForSelector('.project-card');
+  check('예산 관리: 프로젝트 목록에 신혼집 1개', (await page.locator('.project-card').count()) === 1 && (await page.textContent('.project-card')).includes('신혼집'));
+  await page.click('.project-card:has-text("신혼집")');
   await page.waitForSelector('.groups');
   check('예산 하위 메뉴: 전체·가구·가전·생활용품·시공', (await page.textContent('.subnav')).replace(/\s|\d/g, '') === '전체가구가전생활용품시공');
   check('전체 탭: 분야 요약 카드 4개', (await page.locator('.cat-card').count()) === 4);
@@ -93,7 +96,7 @@ async function run(label, viewport) {
   if (await page.isVisible('text=배우자 초대 코드 만들기')) await page.click('text=배우자 초대 코드 만들기');
   await page.waitForSelector('.code');
   check('초대 코드가 보여요', (await page.textContent('.code')) === 'K7MQ2P');
-  check('분야 4개가 관리 목록에 보여요', (await page.locator('.cat-row').count()) === 4);
+  check('설정 › 예산에 신혼집 프로젝트 링크', await page.isVisible('.settings a:has-text("신혼집")'));
   check('가로 스크롤 없음', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await page.screenshot({ path: `${out}/${label}-settings.png`, fullPage: true });
   await ctx.close();

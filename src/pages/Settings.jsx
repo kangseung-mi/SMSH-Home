@@ -1,7 +1,10 @@
 // 설정: 내 정보, 우리집, 배우자 초대, 예산·분야, 백업·복원, 로그아웃
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useApp } from '../lib/store.jsx';
-import { parseWon, won } from '../lib/format.js';
+import { projectScope } from '../lib/calc.js';
+import { alertSupported, alertPermission, askAlertPermission } from '../lib/alerts.js';
+import { won } from '../lib/format.js';
 import { supabase } from '../lib/supabase.js';
 
 function Section({ title, desc, children }) {
@@ -18,12 +21,13 @@ export default function Settings() {
   const { email, membership, workspace, members, userId, actions, budget, notify, fail, fin, wsId } = useApp();
   const [myName, setMyName] = useState(membership?.display_name || '');
   const [wsName, setWsName] = useState(workspace?.name || '');
-  const [total, setTotal] = useState(budget.total ? won(budget.total) : '');
   const [code, setCode] = useState(null);   // { code, expires_at }
   const [joinCode, setJoinCode] = useState('');
   const [joinOpen, setJoinOpen] = useState(false);
-  const [newCat, setNewCat] = useState('');
   const [restoreData, setRestoreData] = useState(null);
+  const [restoreSrc, setRestoreSrc] = useState(0);         // 파일 안의 몇 번째 프로젝트를
+  const [restoreTo, setRestoreTo] = useState('');           // 어느 프로젝트로
+  const [perm, setPerm] = useState(alertPermission);
   const [confirmText, setConfirmText] = useState('');
   const fileRef = useRef();
   useEffect(() => { setWsName(workspace?.name || ''); }, [workspace?.name]);
@@ -34,7 +38,6 @@ export default function Settings() {
       .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(1)
       .then(({ data }) => { if (data?.[0]) setCode(data[0]); });
   }, [wsId, members.length]);
-  useEffect(() => { if (document.activeElement?.id !== 'total-budget') setTotal(budget.total ? won(budget.total) : ''); }, [budget.total]);
 
   async function invite() {
     try { const c = await actions.createInvite(); setCode({ code: c, expires_at: new Date(Date.now() + 7 * 864e5).toISOString() }); } catch { /* 토스트 */ }
@@ -45,6 +48,18 @@ export default function Settings() {
 
   async function exportBackup() {
     const catName = (id) => budget.categories.find((c) => c.id === id)?.name || '';
+    // 프로젝트 하나를 1차 형식(분야·항목)으로 담아요
+    const pack = (p) => {
+      const { categories, items } = projectScope(budget, p.id);
+      return {
+        name: p.name, kind: p.kind, target_date: p.target_date || null, archived: !!p.archived,
+        budget: { total: Number(p.total_budget) || 0 },
+        categories: categories.map((c) => ({ name: c.name, sort_order: c.sort_order, budget_amount: c.budget_amount, discount_amount: c.discount_amount, discount_label: c.discount_label })),
+        items: items.map((i) => ({ category: catName(i.category_id), room: i.room, name: i.name, unit_price: i.unit_price, quantity: i.quantity, status: i.status, memo: i.memo, link: i.link, created_at: i.created_at,
+          purchase_on: i.purchase_on || null, delivery_on: i.delivery_on || null, payment_due_on: i.payment_due_on || null }))
+      };
+    };
+    const packs = budget.projects.map(pack);
     // 2차 데이터(자산·부채·거래·일정)도 함께 저장해요. 1,000건씩 끊어서 모두 가져와요.
     const all = async (table, order) => {
       const out = [];
@@ -55,19 +70,21 @@ export default function Settings() {
         if (data.length < 1000) return out;
       }
     };
-    let transactions, events;
-    try { [transactions, events] = await Promise.all([all('transactions', 'occurred_on'), all('calendar_events', 'starts_at')]); }
-    catch (e) { fail(e); return; }
+    let transactions, events, checklist = [];
+    try {
+      [transactions, events] = await Promise.all([all('transactions', 'occurred_on'), all('calendar_events', 'starts_at')]);
+      if (!budget.needs4) checklist = await all('event_checklist_items', 'created_at');
+    } catch (e) { fail(e); return; }
+    const first = packs[0] || { budget: { total: 0 }, categories: [], items: [] };
     const data = {
-      version: 1, app: '우리집', exported_at: new Date().toISOString(),
-      budget: { total: budget.total },
-      categories: budget.categories.map((c) => ({ name: c.name, sort_order: c.sort_order, budget_amount: c.budget_amount, discount_amount: c.discount_amount, discount_label: c.discount_label })),
-      items: budget.items.map((i) => ({ category: catName(i.category_id), room: i.room, name: i.name, unit_price: i.unit_price, quantity: i.quantity, status: i.status, memo: i.memo, link: i.link, created_at: i.created_at,
-        purchase_on: i.purchase_on || null, delivery_on: i.delivery_on || null, payment_due_on: i.payment_due_on || null })),
+      // 맨 위 budget·categories·items 는 첫 프로젝트예요 (예전 앱도 읽을 수 있게). 모든 프로젝트는 projects 에.
+      version: 2, app: '우리집', exported_at: new Date().toISOString(),
+      budget: first.budget, categories: first.categories, items: first.items,
+      projects: packs,
       finance: {
         note: '자산·부채·거래·일정 기록이에요. 지금 버전의 복원은 예산 부분만 되돌려요.',
         assets: fin.assets, holdings: fin.holdings, liabilities: fin.liabilities, repayments: fin.repayments,
-        transaction_categories: fin.txCats, event_categories: fin.eventCats, transactions, calendar_events: events
+        transaction_categories: fin.txCats, event_categories: fin.eventCats, transactions, calendar_events: events, event_checklist_items: checklist
       }
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -85,8 +102,8 @@ export default function Settings() {
     if (!f) return;
     try {
       const d = JSON.parse(await f.text());
-      if (d.version !== 1 || !Array.isArray(d.items) || !Array.isArray(d.categories)) throw new Error('우리집 백업 파일이 아니에요');
-      setRestoreData(d); setConfirmText('');
+      if (![1, 2].includes(d.version) || !Array.isArray(d.items) || !Array.isArray(d.categories)) throw new Error('우리집 백업 파일이 아니에요');
+      setRestoreData(d); setConfirmText(''); setRestoreSrc(0); setRestoreTo(budget.projects[0]?.id || '');
     } catch (err) { fail(err.message.includes('JSON') ? '파일을 읽지 못했어요. 우리집 백업 파일(.json)인지 확인해 주세요.' : err); }
   }
 
@@ -129,21 +146,19 @@ export default function Settings() {
         )}
       </Section>
 
-      <Section title="예산" desc="분야별 예산은 비워 두면 홈에서 전체 대비 비중으로 보여요.">
-        <form className="inline-form" onSubmit={(e) => { e.preventDefault(); actions.setTotalBudget(parseWon(total)).then(() => notify('총 예산을 저장했어요')).catch(() => {}); }}>
-          <label className="field">총 예산 (원)<input id="total-budget" inputMode="numeric" className="num" value={total}
-            onChange={(e) => { const v = parseWon(e.target.value); setTotal(v ? won(v) : ''); }} /></label>
-          <button className="btn ghost">저장</button>
-        </form>
-        <BudgetHistory />
-        <h3>분야 관리</h3>
-        <ul className="cats">
-          {budget.categories.map((c) => <CatRow key={c.id} c={c} count={budget.items.filter((i) => i.category_id === c.id).length} />)}
+      <Section title="예산" desc="예산은 프로젝트(신혼집·이사·결혼 준비 …)마다 따로 관리해요. 총 예산·분야는 각 프로젝트의 ‘프로젝트 설정’에서 바꿔요.">
+        <ul className="members">
+          {budget.projects.map((p) => <li key={p.id}><Link to={`/budget/p/${p.id}`}><b>{p.name}</b></Link><span className="muted small num">{won(p.total_budget)}원{p.archived ? ' · 보관함' : ''}</span></li>)}
         </ul>
-        <form className="inline-form" onSubmit={(e) => { e.preventDefault(); if (!newCat.trim()) return; actions.saveCategory({ name: newCat.trim().slice(0, 20) }).then(() => setNewCat('')).catch(() => {}); }}>
-          <label className="field">새 분야<input id="new-cat" maxLength={20} value={newCat} onChange={(e) => setNewCat(e.target.value)} placeholder="예: 집, 침구" /></label>
-          <button className="btn ghost">추가</button>
-        </form>
+        <Link to="/budget" className="btn ghost">예산 프로젝트로 가기</Link>
+      </Section>
+
+      <Section title="알림" desc="배우자가 일정을 추가하거나 공유하면 앱 위쪽 종 모양에 알림이 쌓여요.">
+        {!alertSupported() ? <p className="muted small">이 브라우저는 휴대폰·PC 알림을 지원하지 않아요. 앱 안의 알림(종 모양)은 그대로 받을 수 있어요.</p>
+          : perm === 'granted' ? <p className="small">휴대폰·PC 알림이 켜져 있어요. 앱을 다른 화면에 두었을 때도 알려 줘요.</p>
+          : perm === 'denied' ? <p className="muted small">브라우저에서 알림을 막아 두었어요. 브라우저 설정 › 사이트 권한에서 알림을 허용해 주세요.</p>
+          : <button type="button" className="btn primary" onClick={async () => setPerm(await askAlertPermission())}>휴대폰·PC 알림 켜기</button>}
+        <p className="muted small">앱을 완전히 닫아 두면 휴대폰 알림은 오지 않고, 다음에 앱을 열 때 종 모양에서 확인할 수 있어요. 아이폰은 ‘홈 화면에 추가’한 앱에서만 알림을 받을 수 있어요.</p>
       </Section>
 
       <Section title="수입·지출 카테고리" desc="지운 카테고리를 쓰던 내역은 ‘미분류’로 바뀌어요.">
@@ -163,12 +178,32 @@ export default function Settings() {
         </div>
         {restoreData && (
           <div className="warn-box" role="alert">
-            <p><b>지금 예산 데이터를 모두 지우고</b> 파일 내용(분야 {restoreData.categories.length}개, 항목 {restoreData.items.length}개, 예산 {won(restoreData.budget?.total)}원)으로 바꿔요. 되돌릴 수 없으니 먼저 ‘백업 파일 저장’을 해 두세요. 항목 사진은 복원되지 않아요.</p>
+            {(() => {
+              const srcs = restoreData.projects?.length ? restoreData.projects : [{ name: '예산', ...restoreData }];
+              const src = srcs[restoreSrc] || srcs[0];
+              const to = budget.projects.find((p) => p.id === restoreTo);
+              return <>
+                {srcs.length > 1 && (
+                  <label className="field">파일에서 가져올 프로젝트<select id="restore-src" value={restoreSrc} onChange={(e) => setRestoreSrc(Number(e.target.value))}>
+                    {srcs.map((p, i) => <option key={i} value={i}>{p.name} (항목 {p.items.length}개)</option>)}
+                  </select></label>
+                )}
+                {budget.projects.length > 1 && (
+                  <label className="field">덮어쓸 프로젝트<select id="restore-to" value={restoreTo} onChange={(e) => setRestoreTo(e.target.value)}>
+                    {budget.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select></label>
+                )}
+                <p><b>‘{to?.name || '신혼집'}’ 프로젝트의 예산 데이터를 모두 지우고</b> 파일 내용(분야 {src.categories.length}개, 항목 {src.items.length}개, 예산 {won(src.budget?.total)}원)으로 바꿔요. 다른 프로젝트는 그대로예요. 되돌릴 수 없으니 먼저 ‘백업 파일 저장’을 해 두세요. 항목 사진은 복원되지 않아요.</p>
+              </>;
+            })()}
             <label className="field">확인을 위해 <b>복원</b>이라고 입력하세요<input id="restore-confirm" value={confirmText} onChange={(e) => setConfirmText(e.target.value)} /></label>
             <div className="row-btns">
               <button type="button" className="btn ghost" onClick={() => setRestoreData(null)}>취소</button>
               <button type="button" className="btn danger" disabled={confirmText.trim() !== '복원'}
-                onClick={() => actions.restore(restoreData).then(() => setRestoreData(null)).catch(() => {})}>복원하기</button>
+                onClick={() => {
+                  const src = restoreData.projects?.length ? restoreData.projects[restoreSrc] : restoreData;
+                  actions.restore({ version: 1, budget: src.budget, categories: src.categories, items: src.items }, restoreTo).then(() => setRestoreData(null)).catch(() => {});
+                }}>복원하기</button>
             </div>
           </div>
         )}
@@ -180,30 +215,6 @@ export default function Settings() {
         <button type="button" className="btn ghost" onClick={actions.signOut}>로그아웃</button>
       </Section>
     </div>
-  );
-}
-
-function CatRow({ c, count }) {
-  const { actions } = useApp();
-  const [name, setName] = useState(c.name);
-  const [bud, setBud] = useState(c.budget_amount == null ? '' : won(c.budget_amount));
-  const [confirm, setConfirm] = useState(false);
-  const save = () => {
-    const budget_amount = bud === '' ? null : parseWon(bud);
-    if (name.trim() === c.name && budget_amount === (c.budget_amount == null ? null : Number(c.budget_amount))) return;
-    if (!name.trim()) { setName(c.name); return; }
-    actions.saveCategory({ id: c.id, name: name.trim().slice(0, 20), budget_amount }).catch(() => setName(c.name));
-  };
-  return (
-    <li className="cat-row">
-      <input id={`cat-name-${c.id}`} aria-label="분야 이름" maxLength={20} value={name} onChange={(e) => setName(e.target.value)} onBlur={save} />
-      <input id={`cat-budget-${c.id}`} aria-label={`${c.name} 분야 예산(원)`} inputMode="numeric" className="num" placeholder="분야 예산 (선택)"
-        value={bud} onChange={(e) => { const v = parseWon(e.target.value); setBud(e.target.value.trim() === '' ? '' : won(v)); }} onBlur={save} />
-      <span className="muted small">{count}개</span>
-      {confirm
-        ? <span className="row-btns"><button type="button" className="text-btn danger" onClick={() => actions.deleteCategory(c.id).catch(() => setConfirm(false))}>삭제</button><button type="button" className="text-btn" onClick={() => setConfirm(false)}>취소</button></span>
-        : <button type="button" className="text-btn" disabled={count > 0} title={count > 0 ? '항목이 있는 분야는 삭제할 수 없어요' : ''} onClick={() => setConfirm(true)}>삭제</button>}
-    </li>
   );
 }
 
@@ -256,31 +267,5 @@ function EditableTag({ c, table, withColor }) {
         ? <button type="button" className="text-btn danger" onClick={() => actions.deleteRow(table, c.id, '카테고리를 지웠어요').catch(() => setConfirm(false))}>삭제</button>
         : <button type="button" className="text-btn" aria-label={`${c.name} 삭제`} onClick={() => setConfirm(true)}>×</button>}
     </li>
-  );
-}
-
-// 총 예산을 바꾼 기록 (자동으로 남아요)
-function BudgetHistory() {
-  const { wsId, budget, memberName } = useApp();
-  const [rows, setRows] = useState(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!wsId || !open) return;
-    supabase.from('budget_adjustments').select('*').eq('workspace_id', wsId).order('changed_at', { ascending: false }).limit(20)
-      .then(({ data, error }) => setRows(error ? [] : data));
-  }, [wsId, open, budget.total]);
-  return (
-    <div className="budget-history">
-      <button type="button" className="link small" onClick={() => setOpen(!open)}>{open ? '예산 변경 이력 접기' : '예산 변경 이력 보기'}</button>
-      {open && (rows == null ? <p className="muted small">불러오는 중…</p> : !rows.length ? <p className="muted small">아직 바꾼 기록이 없어요.</p> : (
-        <ul className="adj-list">
-          {rows.map((r) => {
-            const d = Number(r.new_total) - Number(r.old_total);
-            const t = new Date(r.changed_at);
-            return <li key={r.id}><span className="muted small">{t.getMonth() + 1}/{t.getDate()} {memberName(r.changed_by) || ''}</span><span className="num">{won(r.old_total)} → {won(r.new_total)}원</span><b className={`num ${d < 0 ? 'over' : 'pos'}`}>{d > 0 ? '+' : ''}{won(d)}</b></li>;
-          })}
-        </ul>
-      ))}
-    </div>
   );
 }

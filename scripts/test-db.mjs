@@ -20,7 +20,7 @@ const A = '11111111-1111-1111-1111-111111111111';
 const B = '22222222-2222-2222-2222-222222222222';
 const C = '33333333-3333-3333-3333-333333333333';
 
-await db.exec(`
+const BOOT = `
   create role anon nologin; create role authenticated nologin;
   create schema auth;
   create function auth.uid() returns uuid language sql stable as
@@ -36,7 +36,8 @@ await db.exec(`
   grant select, insert, update, delete on storage.objects to authenticated;
   grant execute on function storage.foldername(text) to authenticated;
   grant usage on schema public to authenticated, anon;
-`);
+`;
+await db.exec(BOOT);
 
 for (const f of readdirSync(migDir).filter(f => f.endsWith('.sql')).sort()) {
   const sql = readFileSync(join(migDir, f), 'utf8');
@@ -94,7 +95,7 @@ console.log('\n[백업 복원]');
 const backup = JSON.parse(readFileSync(join(root, 'data', 'migration-from-claude.json'), 'utf8'));
 const res = await as(A, async () => (await q(`select public.restore_budget($1,$2) as r`, [wsA, JSON.stringify(backup)]))[0].r);
 ok(`기존 데이터 복원: 분야 ${res.categories}개, 항목 ${res.items}개`, res.items === backup.items.length && res.categories === backup.categories.length);
-const sum = (await as(B, () => q(`select sum(unit_price*quantity)::bigint s, (select total_budget from budget_settings) b from budget_items`)))[0];
+const sum = (await as(B, () => q(`select sum(unit_price*quantity)::bigint s, (select total_budget from budget_projects) b from budget_items`)))[0];
 ok(`정가 합계 ${Number(sum.s).toLocaleString()}원, 예산 ${Number(sum.b).toLocaleString()}원`, Number(sum.s) === backup.items.reduce((a, i) => a + i.unit_price * i.quantity, 0) && Number(sum.b) === backup.budget.total);
 const disc = (await as(A, () => q(`select discount_amount from budget_categories where name='가전'`)))[0];
 ok('가전 할인 850,000원 유지', Number(disc.discount_amount) === 850000);
@@ -234,12 +235,100 @@ ok('배우자가 목표에 자산을 연결할 수 있어요', (await as(A, () =
 await throws('다른 집 자산은 목표에 연결할 수 없어요', () => as(A, () => q(`insert into goal_allocations(workspace_id,goal_id,asset_id) values ($1,$2,$3)`, [wsA, goal, cBank])), /찾을 수 없/);
 await throws('목표 금액 0원은 안 돼요', () => as(A, () => q(`insert into savings_goals(workspace_id,name,target_amount) values ($1,'x',0)`, [wsA])), /check/);
 ok('다른 집은 목표가 안 보여요', (await as(C, () => q('select id from savings_goals'))).length === 0);
-await as(A, () => q(`update budget_settings set total_budget = 30000000 where workspace_id=$1`, [wsA]));
-const adj = await as(B, () => q(`select old_total, new_total from budget_adjustments order by changed_at desc limit 1`));
-ok('총 예산을 바꾸면 이력이 자동으로 남아요 (29,000,000 → 30,000,000)', Number(adj[0]?.old_total) === 29000000 && Number(adj[0]?.new_total) === 30000000);
+await as(A, () => q(`update budget_projects set total_budget = 30000000 where workspace_id=$1`, [wsA]));
+const adj = await as(B, () => q(`select old_total, new_total, project_id from budget_adjustments order by changed_at desc limit 1`));
+ok('총 예산을 바꾸면 이력이 자동으로 남아요 (29,000,000 → 30,000,000)', Number(adj[0]?.old_total) === 29000000 && Number(adj[0]?.new_total) === 30000000 && !!adj[0]?.project_id);
 await throws('예산 변경 이력은 직접 쓸 수 없어요', () => as(A, () => q(`insert into budget_adjustments(workspace_id,old_total,new_total) values ($1,1,2)`, [wsA])), /row-level security|permission/);
 ok('다른 집은 예산 변경 이력이 안 보여요', (await as(C, () => q('select id from budget_adjustments'))).length === 0);
 await as(A, () => q(`update workspaces set snapshot_day = 25 where id=$1`, [wsA]));
 await throws('자동 기록일은 1~28일', () => as(A, () => q(`update workspaces set snapshot_day = 31 where id=$1`, [wsA])), /check/);
+
+console.log('\n[4차] 예산 프로젝트');
+const homeP = (await one(A, `select id, name, total_budget from budget_projects where workspace_id=$1`, [wsA]));
+ok('처음엔 신혼집 프로젝트 하나', homeP.name === '신혼집');
+ok('기존 분야는 모두 신혼집 프로젝트에 들어가요', (await one(A, `select count(*)::int n from budget_categories where project_id is distinct from $1`, [homeP.id])).n === 0);
+const moveP = (await one(B, `select public.create_project($1,'이사','move',5000000,'2027-03-01') id`, [wsA])).id;
+ok('배우자가 이사 프로젝트를 만들 수 있어요', !!moveP);
+ok('이사 프로젝트에는 이사용 기본 분야가 생겨요', (await as(A, () => q(`select name from budget_categories where project_id=$1 order by sort_order`, [moveP]))).map(r => r.name).join() === '이사 업체,입주 청소,가구·가전,수리·시공,기타');
+await as(A, () => q(`insert into budget_categories(workspace_id,project_id,name) values ($1,$2,'가전')`, [wsA, moveP]));
+ok('다른 프로젝트에는 같은 분야 이름(가전)을 또 쓸 수 있어요', (await one(A, `select count(*)::int n from budget_categories where name='가전'`)).n === 2);
+await throws('같은 프로젝트에는 같은 분야 이름을 못 써요', () => as(A, () => q(`insert into budget_categories(workspace_id,project_id,name) values ($1,$2,'가전')`, [wsA, moveP])), /duplicate|unique/);
+await throws('같은 이름의 프로젝트는 못 만들어요', () => as(A, () => q(`select public.create_project($1,'이사')`, [wsA])), /같은 이름/);
+await throws('다른 집에 프로젝트를 만들 수 없어요', () => as(C, () => q(`select public.create_project($1,'몰래')`, [wsA])), /권한/);
+const cP = (await one(C, `select id from budget_projects where workspace_id=$1`, [wsC])).id;
+await throws('다른 집 프로젝트에 분야를 붙일 수 없어요', () => as(A, () => q(`insert into budget_categories(workspace_id,project_id,name) values ($1,$2,'x')`, [wsA, cP])), /프로젝트/);
+ok('다른 집은 우리 프로젝트가 안 보여요', (await as(C, () => q(`select id from budget_projects where workspace_id=$1`, [wsA]))).length === 0);
+const noProj = (await one(A, `insert into budget_categories(workspace_id,name) values ($1,'예전 앱 분야') returning project_id`, [wsA])).project_id;
+ok('프로젝트 없이 만든 분야는 첫 프로젝트(신혼집)로 들어가요', noProj === homeP.id);
+const moveCat = (await one(A, `select id from budget_categories where project_id=$1 and name='이사 업체'`, [moveP])).id;
+await as(A, () => q(`insert into budget_items(workspace_id,category_id,name,unit_price) values ($1,$2,'포장이사',1200000)`, [wsA, moveCat]));
+await throws('항목이 남은 프로젝트는 지울 수 없어요', () => as(A, () => q(`select public.delete_project($1)`, [moveP])), /항목이 남아/);
+const restored = await as(A, async () => (await q(`select public.restore_project($1,$2) r`, [moveP, JSON.stringify({ version: 1, budget: { total: 7000000 }, categories: [{ name: '이사 업체' }], items: [{ category: '이사 업체', name: '반포장', unit_price: 800000 }] })]))[0].r);
+ok('프로젝트 하나만 복원해요 (다른 프로젝트 항목은 그대로)', restored.items === 1 && (await one(A, `select count(*)::int n from budget_items i join budget_categories c on c.id=i.category_id where c.project_id=$1`, [homeP.id])).n === backup.items.length);
+ok('복원하면 그 프로젝트 예산이 바뀌어요', Number((await one(A, `select total_budget t from budget_projects where id=$1`, [moveP])).t) === 7000000);
+await as(A, () => q(`delete from budget_items where category_id in (select id from budget_categories where project_id=$1)`, [moveP]));
+await as(A, () => q(`select public.delete_project($1)`, [moveP]));
+ok('빈 프로젝트는 분야와 함께 지워져요', (await one(A, `select count(*)::int n from budget_categories where project_id=$1`, [moveP])).n === 0);
+const F = '66666666-6666-6666-6666-666666666666';
+const wsF = await as(F, async () => (await q(`select public.create_workspace('빈집','에프') id`))[0].id);
+const fP = (await one(F, `select id from budget_projects where workspace_id=$1`, [wsF])).id;
+ok('새로 만든 우리집에도 신혼집 프로젝트가 생겨요', !!fP);
+await throws('마지막 프로젝트는 지울 수 없어요', () => as(F, () => q(`select public.delete_project($1)`, [fP])), /마지막/);
+
+console.log('\n[4차] 일정 체크리스트');
+const ev = (await one(A, `select id from calendar_events where title='냉장고 배송'`)).id;
+const ck = (await one(A, `insert into event_checklist_items(workspace_id,event_id,text,sort_order) values ($1,$2,'설치 공간 비우기',1) returning id, done_by`, [wsA, ev]));
+ok('일정에 체크리스트를 붙일 수 있어요', !!ck.id && ck.done_by == null);
+const ck2 = await one(B, `update event_checklist_items set done=true where id=$1 returning done_by, done_at`, [ck.id]);
+ok('배우자가 체크하면 누가·언제 했는지 남아요', ck2.done_by === B && !!ck2.done_at);
+ok('체크를 풀면 기록도 지워져요', (await one(A, `update event_checklist_items set done=false where id=$1 returning done_by`, [ck.id])).done_by == null);
+ok('다른 집은 체크리스트가 안 보여요', (await as(C, () => q('select id from event_checklist_items'))).length === 0);
+const evC = (await one(C, `insert into calendar_events(workspace_id,title,starts_at,ends_at) values ($1,'C 일정',now(),now()) returning id`, [wsC])).id;
+await throws('다른 집 일정에는 체크리스트를 못 붙여요', () => as(A, () => q(`insert into event_checklist_items(workspace_id,event_id,text) values ($1,$2,'x')`, [wsA, evC])), /일정을 찾을 수/);
+await as(A, () => q(`insert into event_checklist_items(workspace_id,event_id,text,sort_order,done) values ($1,$2,'콘센트 확인',2,true)`, [wsA, ev]));
+
+console.log('\n[4차] 일정 알림 · 공유');
+const before4 = (await one(B, `select count(*)::int n from notifications`)).n;
+await as(A, () => q(`insert into calendar_events(workspace_id,title,starts_at,ends_at,all_day,attendee,attendee_id) values ($1,'치과','2026-12-20T05:00:00Z','2026-12-20T06:00:00Z',false,'owner',$2)`, [wsA, A]));
+const nB = await as(B, () => q(`select kind, actor_id, payload, read_at from notifications order by created_at desc`));
+ok('A가 일정을 만들면 B에게 알림이 가요', nB.length === before4 + 1 && nB[0].kind === 'event_created' && nB[0].actor_id === A);
+ok('알림에 일정 내용(제목·시간·개인 일정)이 담겨요', nB[0].payload.title === '치과' && nB[0].payload.all_day === false && nB[0].payload.attendee_id === A);
+ok('만든 사람 자신에게는 알림이 가지 않아요', (await as(A, () => q(`select id from notifications where payload->>'title'='치과'`))).length === 0);
+ok('다른 집 사람은 알림을 못 봐요', (await as(C, () => q(`select id from notifications where workspace_id=$1`, [wsA]))).length === 0);
+const sent = (await one(A, `select public.share_event($1,'배송 기사님 오후에 온대') n`, [ev])).n;
+const shared = await one(B, `select kind, message, payload from notifications where kind='event_shared' order by created_at desc limit 1`);
+ok('공유하면 상대에게 한마디와 함께 알림이 가요', sent === 1 && shared.message === '배송 기사님 오후에 온대');
+ok('공유 알림에 체크리스트 내용도 담겨요', shared.payload.checklist.length === 2 && shared.payload.checklist[1].text === '콘센트 확인' && shared.payload.checklist[1].done === true);
+await throws('혼자인 집에서는 공유할 사람이 없다고 알려 줘요', () => as(C, () => q(`select public.share_event($1,'')`, [evC])), /함께 쓰는 사람/);
+await throws('다른 집 일정은 공유할 수 없어요', () => as(C, () => q(`select public.share_event($1,'')`, [ev])), /찾을 수 없/);
+await throws('알림을 직접 만들 수는 없어요', () => as(A, () => q(`insert into notifications(workspace_id,recipient_id,kind) values ($1,$2,'event_shared')`, [wsA, B])), /permission|row-level/);
+ok('받은 사람은 읽음 표시를 할 수 있어요', (await as(B, () => q(`update notifications set read_at=now() where read_at is null returning id`))).length >= 2);
+await throws('알림 내용은 고칠 수 없어요', () => as(B, () => q(`update notifications set message='조작'`)), /permission/);
+ok('남의 알림은 읽음 표시할 수 없어요', (await as(A, () => q(`update notifications set read_at=now() where recipient_id=$1 returning id`, [B]))).length === 0);
+await as(A, () => q(`delete from calendar_events where id=$1`, [ev]));
+ok('일정을 지워도 받은 알림 내용은 남아요', (await as(B, () => q(`select payload->>'title' t, event_id from notifications where kind='event_shared'`)))[0].event_id == null);
+ok('일정을 지우면 체크리스트도 함께 지워져요', (await as(A, () => q('select id from event_checklist_items'))).length === 0);
+
+// 이미 쓰던 DB(1~3차 + 데이터)에 4차를 올렸을 때
+console.log('\n[4차] 기존 데이터가 있는 DB에 올리기');
+{
+  const db2 = new PGlite();
+  await db2.exec(BOOT);
+  const files = readdirSync(migDir).filter(f => f.endsWith('.sql')).sort();
+  for (const f of files.slice(0, 4)) await db2.exec(readFileSync(join(migDir, f), 'utf8'));
+  await db2.exec(`select set_config('request.jwt.claim.sub', '${A}', false); set role authenticated;`);
+  const w = (await db2.query(`select public.create_workspace('우리집','승미') id`)).rows[0].id;
+  await db2.query(`update budget_settings set total_budget=29000000 where workspace_id=$1`, [w]);
+  const cat0 = (await db2.query(`select id from budget_categories where name='가전'`)).rows[0].id;
+  await db2.query(`insert into budget_items(workspace_id,category_id,name,unit_price) values ($1,$2,'냉장고',2560700)`, [w, cat0]);
+  await db2.exec('reset role;');
+  const sql5 = readFileSync(join(migDir, files[4]), 'utf8');
+  await db2.exec(sql5); await db2.exec(sql5);
+  const p = (await db2.query(`select id, name, total_budget from budget_projects where workspace_id=$1`, [w])).rows;
+  ok('기존 우리집에 신혼집 프로젝트가 하나 생겨요 (두 번 실행해도 하나)', p.length === 1 && p[0].name === '신혼집');
+  ok('기존 총 예산 29,000,000원이 프로젝트 예산으로 옮겨져요', Number(p[0].total_budget) === 29000000);
+  ok('기존 분야 4개·항목이 그 프로젝트 안에 그대로 있어요', (await db2.query(`select count(*)::int n from budget_categories where project_id=$1`, [p[0].id])).rows[0].n === 4
+    && (await db2.query(`select count(*)::int n from budget_items`)).rows[0].n === 1);
+}
 console.log(`\n결과: ${passed}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);

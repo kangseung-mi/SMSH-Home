@@ -1,7 +1,7 @@
 // 2차 화면(수입·지출 / 자산 / 캘린더)에서 같이 쓰는 부품
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase.js';
-import { useApp } from '../lib/store.jsx';
+import { useApp, isMissing } from '../lib/store.jsx';
 import { won, parseWon } from '../lib/format.js';
 import { Icon } from './ui.jsx';
 
@@ -94,9 +94,15 @@ export function useEvents(from, to) {
   useEffect(() => {
     if (!wsId || off) { if (fin.needsSetup) setRows([]); return; }
     let alive = true;
-    supabase.from('calendar_events').select('*').eq('workspace_id', wsId)
-      .lt('starts_at', to).gte('ends_at', from).order('starts_at').limit(2000)
-      .then(({ data, error }) => { if (!alive) return; if (error) fail(error); else setRows(data); });
+    // 체크리스트도 함께 (4차 SQL 전이면 일정만)
+    const q = (cols) => supabase.from('calendar_events').select(cols).eq('workspace_id', wsId)
+      .lt('starts_at', to).gte('ends_at', from).order('starts_at').limit(2000);
+    const sortList = (r) => r.map((e) => ({ ...e, checklist: (e.checklist || []).slice().sort((a, b) => a.sort_order - b.sort_order || String(a.created_at).localeCompare(String(b.created_at))) }));
+    q('*, checklist:event_checklist_items(*)').then(async ({ data, error }) => {
+      if (error && isMissing(error)) ({ data, error } = await q('*'));
+      if (!alive) return;
+      if (error) fail(error); else setRows(sortList(data));
+    });
     return () => { alive = false; };
   }, [wsId, from, to, txVersion, fail, off, fin.needsSetup]);
   return rows;

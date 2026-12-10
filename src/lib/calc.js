@@ -36,3 +36,10 @@ export function summarize(items, categories, totalBudget) {
     purchasedRate: budget ? purchased / budget : null
   };
 }
+
+// 4차: 프로젝트 하나에 속한 분야·항목만 골라요 (항목은 분야를 따라 프로젝트에 속해요)
+export function projectScope(budget, projectId) {
+  const categories = budget.categories.filter((c) => c.project_id === projectId);
+  const ids = new Set(categories.map((c) => c.id));
+  return { categories, items: budget.items.filter((i) => ids.has(i.category_id)) };
+}
