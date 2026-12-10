@@ -591,3 +591,4 @@ fieldset:disabled { opacity: .7; }
 @media (max-width: 719px) {
   .kind-picks { grid-template-columns: 1fr; }
 }
+.proj-rows .remain { font-weight: 700; white-space: nowrap; }

@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 const URL = process.env.APP_URL || 'http://localhost:5199';
 const out = process.argv[2] || '.';
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' }).catch(() => chromium.launch());
+const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' }).catch(() => chromium.launch()).catch(() => chromium.launch({ channel: 'chrome' }));
 const errors = [];
 let bad = 0;
 const check = (name, cond) => { console.log(cond ? '  ✓' : '  ✗', name); if (!cond) bad++; };
@@ -15,7 +15,7 @@ async function run(label, viewport) {
   console.log(`\n[${label} ${viewport.width}px]`);
 
   await page.goto(URL); await page.waitForSelector('.dash');
-  check('홈 대시보드가 떠요', await page.isVisible('text=신혼집 예산'));
+  check('홈 대시보드가 떠요 (예산 프로젝트 카드)', await page.isVisible('text=예산 프로젝트'));
   check('홈 예산 합계 15,965,372원', (await page.textContent('.card.wide')).includes('15,965,372'));
   const noScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   check('가로 스크롤 없음', noScroll);
@@ -107,7 +107,7 @@ await run('mobile', { width: 390, height: 844 });
 
 // 다크 모드 한 장
 const dctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
-const dp = await dctx.newPage(); await dp.goto(URL + '/budget'); await dp.waitForSelector('.groups');
+const dp = await dctx.newPage(); await dp.goto(URL + '/budget'); await dp.click('.project-card'); await dp.waitForSelector('.groups');
 await dp.screenshot({ path: `${out}/mobile-budget-dark.png` });
 
 await browser.close();

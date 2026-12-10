@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 const URL = process.env.APP_URL || 'http://localhost:5199';
 const out = process.argv[2] || '.';
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' }).catch(() => chromium.launch());
+const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' }).catch(() => chromium.launch()).catch(() => chromium.launch({ channel: 'chrome' }));
 const errors = [];
 let bad = 0;
 const check = (name, cond) => { console.log(cond ? '  ✓' : '  ✗', name); if (!cond) bad++; };

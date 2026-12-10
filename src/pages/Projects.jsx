@@ -14,7 +14,7 @@ export const KINDS = {
   custom: { label: '직접 만들기', hint: '분야는 만든 뒤에 추가해요' }
 };
 
-const dday = (d) => {
+export const dday = (d) => {
   if (!d) return '';
   const t = new Date(); t.setHours(0, 0, 0, 0);
   const n = Math.round((new Date(d + 'T00:00:00') - t) / 864e5);
