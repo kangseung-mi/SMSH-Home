@@ -122,9 +122,17 @@ function CatSummary({ c, onSettings }) {
         <Stat label="정가 합계"><Money value={c.gross} /></Stat>
         <Stat label="할인 적용 합계"><Money value={c.net} /></Stat>
         <Stat label="구매 완료"><Money value={c.purchased} /></Stat>
-        <Stat label={c.budget != null ? '분야 예산 소진율' : '분야 예산'}>{c.budget != null ? <span className="num">{pct(c.rate)}</span> : <button type="button" className="link small" onClick={onSettings}>프로젝트 설정에서 정하기</button>}</Stat>
+        {c.budget != null ? (() => {
+          const left = c.budget - c.net;
+          return (
+            <Stat label={left < 0 ? '분야 예산 초과' : '분야 남은 예산'}>
+              <Money value={Math.abs(left)} sign={left < 0 ? '-' : ''} className={left < 0 ? 'over' : 'accent'} />
+              <small className="stat-sub">예산 <Money value={c.budget} /> 중 {pct(c.rate)} 사용 예정</small>
+            </Stat>
+          );
+        })() : <Stat label="분야 남은 예산"><button type="button" className="link small" onClick={onSettings}>분야 예산을 정하면 보여요</button></Stat>}
       </div>
-      {c.budget != null && <Bar label={`분야 예산 대비 ${pct(c.rate)}`} parts={[{ pct: (c.purchased / c.budget) * 100, color: 'var(--accent)' }, { pct: ((c.net - c.purchased) / c.budget) * 100, color: 'var(--accent-mid)' }]} />}
+      {c.budget != null && <Bar label={`분야 예산 ${won(c.budget)}원 중 ${pct(c.rate)} 사용 예정`} parts={[{ pct: (c.purchased / c.budget) * 100, color: 'var(--accent)' }, { pct: ((c.net - c.purchased) / c.budget) * 100, color: c.net > c.budget ? 'var(--danger)' : 'var(--accent-mid)' }]} />}
     </section>
   );
 }
